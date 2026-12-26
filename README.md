@@ -80,7 +80,7 @@ A `data/scrape.lock` file prevents two runs at the same time (app and CLI).
 - CLI / OS scheduler: `npm run daily -- --if-due` runs only when due (same rules, safe to call every hour). `scripts/daily_task.cmd` wraps it for Windows Task Scheduler; `npm run daily` (no flag) runs once now.
 - Turn it off with `SCHEDULE_ENABLED=0`.
 
-Note: the in-app scheduler runs while the app process runs. For runs even when the app is closed, register a Windows task that calls `scripts\daily_task.cmd` every hour (Task Scheduler → Create Basic Task → daily, repeat every 1 hour) or add a cron entry (`0 * * * * cd /path/to/project && npm run daily -- --if-due`).
+Note: the in-app scheduler runs while the app process runs. For runs even when the app is closed, use the OS scheduler: the Windows task **Leadscout Daily Scrape** (registered with `schtasks /Create /TN "Leadscout Daily Scrape" /SC HOURLY /MO 1 /TR "\"<project>\scripts\daily_task.cmd\"" /F`, runs while you are logged in) calls `scripts\daily_task.cmd` every hour; it runs the scraper only when the end-of-day US window is due and not yet run, and logs to `data/daily.log`. On macOS/Linux use cron: `0 * * * * cd /path/to/project && npm run daily -- --if-due`. The app and the task share `data/meta.json` (`lastScheduledDate`) and the `data/scrape.lock` file, so they never run twice.
 
 USPTO rate-limits heavy use. `SCRAPE_DELAY=2.5` is the safe default; the scraper cools down and retries on HTTP 403/429.
 
