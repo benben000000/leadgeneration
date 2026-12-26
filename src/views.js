@@ -8,6 +8,8 @@ import {
   companyLeads,
   emailKey,
   groupLeads,
+  leadEmails,
+  leadHasContact,
   leadCategories,
   leadPhones,
   leadSource,
@@ -178,31 +180,20 @@ export function groupBadges(lead, view) {
   return parts.join(' ');
 }
 
-/** Default view hides leads with no contact: "With email or phone". */
+/** Every saved lead has an email or a phone; this narrows the list to one kind. */
 export function contactSelect(selected = 'any') {
   const opt = (value, label) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
   return `<select id="lead-contact" class="catfilter" aria-label="Filter by contact">
       ${opt('any', 'With email or phone')}
       ${opt('email', 'With email')}
       ${opt('phone', 'With phone')}
-      ${opt('all', 'All leads (incl. no contact)')}
     </select>`;
 }
 
-function hasEmail(lead) {
-  if (String(lead?.email || '').trim()) return true;
-  return Array.isArray(lead?.emails) && lead.emails.some((email) => String(email || '').trim());
-}
-
-function hasPhone(lead) {
-  return leadPhones(lead).length > 0;
-}
-
 function contactMatch(lead, contact) {
-  if (contact === 'email') return hasEmail(lead);
-  if (contact === 'phone') return hasPhone(lead);
-  if (contact === 'any') return hasEmail(lead) || hasPhone(lead);
-  return true;
+  if (contact === 'email') return leadEmails(lead).length > 0;
+  if (contact === 'phone') return leadPhones(lead).length > 0;
+  return leadHasContact(lead);
 }
 
 export function viewSelect(selected = '') {
@@ -507,7 +498,7 @@ export function parseLeadQuery(query = {}) {
     cat: String(one(query.cat) || ''),
     ind: String(one(query.ind) || ''),
     view: String(one(query.view) || ''),
-    contact: ['any', 'email', 'phone', 'all'].includes(String(one(query.contact) || '')) ? String(one(query.contact)) : 'any',
+    contact: ['email', 'phone'].includes(String(one(query.contact) || '')) ? String(one(query.contact)) : 'any',
   };
 }
 
@@ -551,7 +542,7 @@ export function selectLeadRows({ leads, user = null, demo = false, query = {} })
 
   const rows = [];
   unlocked.forEach((lead, index) => {
-    if (!contactMatch(lead, contact)) return;
+    if (contactActive && !contactMatch(lead, contact)) return;
     if (term && !leadSearchText(lead).includes(term)) return;
     if (cat && !leadCategories(lead).includes(cat)) return;
     if (ind && leadIndustry(lead) !== ind) return;
@@ -559,10 +550,7 @@ export function selectLeadRows({ leads, user = null, demo = false, query = {} })
     rows.push({ lead, index });
   });
   if (!premium && !filterActive) {
-    // Locked rows hide contact details, but the default view still skips leads with no contact.
-    for (let index = limit; index < leads.length; index += 1) {
-      if (contactMatch(leads[index], contact)) rows.push({ lead: leads[index], index });
-    }
+    for (let index = limit; index < leads.length; index += 1) rows.push({ lead: leads[index], index });
   }
 
   const companyWord = `${view.companyCount} compan${view.companyCount === 1 ? 'y' : 'ies'}`;
@@ -571,7 +559,6 @@ export function selectLeadRows({ leads, user = null, demo = false, query = {} })
   if (mode === 'company') countText = `${rows.length} compan${rows.length === 1 ? 'y' : 'ies'}`;
   else if (mode === 'email') countText = `${rows.length} email${rows.length === 1 ? '' : 's'}`;
   else if (filterActive) countText = `${rows.length} matching lead${rows.length === 1 ? '' : 's'}`;
-  else if (contact !== 'all') countText = `${rows.length} lead${rows.length === 1 ? '' : 's'} with contact`;
   else countText = totalText;
 
   return { rows, view, countText, totalText, premium };

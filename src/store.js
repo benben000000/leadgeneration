@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { leadIndustry } from './industry.js';
+import { leadHasContact } from './leads.js';
 
 const dataDir = config.dataDir;
 const usersFile = path.join(dataDir, 'users.json');
@@ -107,17 +108,19 @@ export function sortLeads(leads) {
 
 export function loadLeads() {
   const data = readJson(leadsFile, { leads: [] });
-  return Array.isArray(data.leads) ? data.leads.map(normalizeLead) : [];
+  // Leads with no email and no phone cannot be contacted, so they are dropped.
+  return Array.isArray(data.leads) ? data.leads.map(normalizeLead).filter(leadHasContact) : [];
 }
 
 export function saveLeads(leads) {
-  writeJson(leadsFile, { leads: sortLeads(leads) });
+  writeJson(leadsFile, { leads: sortLeads(leads.filter(leadHasContact)) });
 }
 
 /**
  * Merge scraped leads into the store. Keeps push flags. A lead is skipped when
- * its serial is already saved or when another lead (different serial) already
- * uses the same email: one lead per email address.
+ * it has no email and no phone (nothing to contact), when its serial is already
+ * saved, or when another lead (different serial) already uses the same email:
+ * one lead per email address.
  */
 export function mergeLeads(incoming) {
   const existingLeads = loadLeads();
@@ -130,9 +133,14 @@ export function mergeLeads(incoming) {
   let added = 0;
   let updated = 0;
   let skippedEmail = 0;
+  let skippedNoContact = 0;
   for (const raw of incoming) {
     if (!raw || !raw.serial) continue;
     const lead = normalizeLead(raw);
+    if (!leadHasContact(lead)) {
+      skippedNoContact += 1;
+      continue;
+    }
     const key = String(lead.serial);
     const existing = bySerial.get(key);
     if (!existing) {
@@ -156,7 +164,7 @@ export function mergeLeads(incoming) {
   }
   const leads = sortLeads([...bySerial.values()]);
   saveLeads(leads);
-  return { leads, added, updated, skippedEmail };
+  return { leads, added, updated, skippedEmail, skippedNoContact };
 }
 
 function contactScore(lead) {

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../src/config.js';
 import { loadLeads, sortLeads } from '../src/store.js';
+import { leadHasContact } from '../src/leads.js';
 import { parseLeadQuery, renderLeadRows } from '../src/views.js';
 import * as views from './views.js';
 
@@ -24,7 +25,7 @@ function demoLeads() {
   if (!leads.length) {
     try {
       const seed = JSON.parse(fs.readFileSync(path.join(config.root, 'demo', 'seed-leads.json'), 'utf8'));
-      leads = Array.isArray(seed.leads) ? seed.leads : [];
+      leads = Array.isArray(seed.leads) ? seed.leads.filter(leadHasContact) : [];
     } catch {
       leads = [];
     }

@@ -38,6 +38,14 @@ export function leadPhones(lead) {
   return [...new Set(list)];
 }
 
+/**
+ * A lead is kept only when we can contact it: it needs an email or a phone.
+ * Leads with no contact are not saved, listed, exported or synced.
+ */
+export function leadHasContact(lead) {
+  return leadEmails(lead).length > 0 || leadPhones(lead).length > 0;
+}
+
 export function leadSource(lead) {
   if (lead?.source === 'FCC') return 'FCC';
   if (lead?.source === 'REGISTRY') return 'REGISTRY';

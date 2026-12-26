@@ -494,7 +494,7 @@ def main() -> int:
     wanted = {part.strip() for part in args.sources.split(",") if part.strip()}
     sources = [source for source in SOURCES if not wanted or source["id"] in wanted]
 
-    counts = {"scanned": 0, "skippedKnown": 0, "duplicateEmail": 0, "noName": 0, "errors": 0}
+    counts = {"scanned": 0, "skippedKnown": 0, "duplicateEmail": 0, "noName": 0, "noContact": 0, "errors": 0}
     leads: list[dict] = []
     seen_serials: set[str] = set()
     seen_emails: set[str] = set()
@@ -593,6 +593,11 @@ def main() -> int:
                 lead = build_lead(source, row)
                 if lead is None:
                     counts["noName"] += 1
+                    per_source[source["id"]]["skipped"] += 1
+                    continue
+                # A lead with no email and no phone cannot be contacted: do not save it.
+                if not lead["email"] and not lead["phone"]:
+                    counts["noContact"] += 1
                     per_source[source["id"]]["skipped"] += 1
                     continue
                 serial = lead["serial"]
