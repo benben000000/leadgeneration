@@ -2,13 +2,22 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { mergeLeads, updateMeta } from './store.js';
+import { loadLeads, mergeLeads, updateMeta } from './store.js';
 import { autoSync } from './sync.js';
+
+const LOCK_FILE = path.join(config.dataDir, 'scrape.lock');
+const LOCK_STALE_MS = 6 * 60 * 60 * 1000; // a crashed run must not block forever
+const SYNC_EVERY_MS = 8000;
+
+function emptySourceState() {
+  return { phase: 'idle', added: 0, scanned: 0, total: 0, skippedKnown: 0, noEmail: 0, error: null };
+}
 
 function emptyState() {
   return {
     running: false,
     phase: 'idle',
+    source: '',
     scanned: 0,
     total: 0,
     added: 0,
@@ -20,13 +29,53 @@ function emptyState() {
     startedAt: null,
     finishedAt: null,
     push: null,
+    sources: { uspto: emptySourceState(), fcc: emptySourceState() },
   };
 }
 
 let state = emptyState();
 
 export function getScrapeState() {
-  return { ...state };
+  return { ...state, sources: { uspto: { ...state.sources.uspto }, fcc: { ...state.sources.fcc } } };
+}
+
+/* ------------------------------ run lock ------------------------------- */
+
+function lockIsHeld() {
+  try {
+    const stat = fs.statSync(LOCK_FILE);
+    if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+      fs.unlinkSync(LOCK_FILE);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function acquireLock() {
+  if (lockIsHeld()) return false;
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  return true;
+}
+
+function touchLock() {
+  try {
+    const now = new Date();
+    fs.utimesSync(LOCK_FILE, now, now);
+  } catch {
+    /* ignore */
+  }
+}
+
+function releaseLock() {
+  try {
+    fs.unlinkSync(LOCK_FILE);
+  } catch {
+    /* ignore */
+  }
 }
 
 function cleanStderr(text) {
@@ -38,43 +87,106 @@ function cleanStderr(text) {
   return lines.slice(-2).join(' ').slice(0, 300);
 }
 
+/* --------------------------- source definitions ------------------------ */
+
+function sourceDef(key, options) {
+  const knownFile = path.join(config.dataDir, 'leads.json');
+  if (key === 'uspto') {
+    const args = [
+      config.scraper,
+      '--days', String(options.days),
+      '--delay', String(options.delay),
+      '--known', knownFile,
+      '--out', path.join(config.dataDir, 'scrape-result-uspto.json'),
+    ];
+    if (config.uspto.classes.length) args.push('--class', config.uspto.classes.join(','));
+    if (options.limit > 0) args.push('--limit', String(options.limit));
+    return {
+      key,
+      label: 'USPTO',
+      title: 'USPTO trademark filings',
+      script: config.scraper,
+      args,
+      outFile: path.join(config.dataDir, 'scrape-result-uspto.json'),
+    };
+  }
+  const args = [
+    path.join(config.root, 'scraper', 'scrape_fcc.py'),
+    '--days', String(config.fcc.days),
+    '--delay', String(options.fccDelay),
+    '--tz', config.fcc.timeZone,
+    '--known', knownFile,
+    '--out', path.join(config.dataDir, 'scrape-result-fcc.json'),
+  ];
+  if (options.fccLimit > 0) args.push('--limit', String(options.fccLimit));
+  return {
+    key,
+    label: 'FCC ID',
+    title: 'FCC ID applications (fccid.io)',
+    script: path.join(config.root, 'scraper', 'scrape_fcc.py'),
+    args,
+    outFile: path.join(config.dataDir, 'scrape-result-fcc.json'),
+  };
+}
+
+function readResult(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return { meta: data.meta || null, leads: Array.isArray(data.leads) ? data.leads : [] };
+  } catch {
+    return { meta: null, leads: [] };
+  }
+}
+
 /**
- * Run scraper/scrape_uspto.py. Scraped leads are merged into the store and,
- * when push is true, sent to connected Airtable / Zapier MCP servers.
+ * Run the daily scrape: USPTO (all classes, intent-to-use, with email) then
+ * FCC ID (fccid.io, latest US day, with contact email + phone). Leads from
+ * both sources are merged into the store as they arrive and pushed to the
+ * connected Airtable / Zapier MCP servers at the end.
  */
 export function runScrape(options = {}) {
   if (state.running) {
     return { started: false, state: getScrapeState(), done: Promise.resolve(getScrapeState()) };
   }
+  if (!acquireLock()) {
+    const busy = { ...getScrapeState(), message: 'Another scrape is already running.' };
+    return { started: false, state: busy, done: Promise.resolve(busy) };
+  }
+  if (!fs.existsSync(config.pythonBin)) {
+    releaseLock();
+    state = {
+      ...emptyState(),
+      phase: 'error',
+      error: `Python environment not found at ${config.pythonBin}. Run the setup steps in README.md.`,
+      message: 'Python environment missing.',
+      finishedAt: new Date().toISOString(),
+    };
+    return { started: false, state: getScrapeState(), done: Promise.resolve(getScrapeState()) };
+  }
 
-  const days = Math.min(Math.max(Number(options.days) || config.uspto.days, 1), 31);
-  const delay = options.delay != null ? Number(options.delay) : config.uspto.delay;
-  const limit = options.limit != null ? Number(options.limit) : 0;
+  const usptoDays = Math.min(Math.max(Number(options.days) || config.uspto.days, 1), 31);
+  const usptoDelay = options.delay != null ? Number(options.delay) : config.uspto.delay;
+  const limit = options.limit != null ? Math.max(0, Number(options.limit) || 0) : config.uspto.limit || 0;
+  const fccDelay = options.fccDelay != null ? Number(options.fccDelay) : config.fcc.delay;
+  const fccLimit = options.fccLimit != null ? Math.max(0, Number(options.fccLimit) || 0) : config.fcc.limit || 0;
   const push = options.push !== false;
-
-  const outFile = path.join(config.dataDir, 'scrape-result.json');
-  const knownFile = path.join(config.dataDir, 'leads.json');
-  const args = [
-    config.scraper,
-    '--days',
-    String(days),
-    '--class',
-    config.uspto.classes.join(','),
-    '--delay',
-    String(delay),
-    '--known',
-    knownFile,
-    '--out',
-    outFile,
-  ];
-  if (limit > 0) args.push('--limit', String(limit));
+  const requested = Array.isArray(options.sources) && options.sources.length ? options.sources : ['uspto', 'fcc'];
 
   state = {
     ...emptyState(),
     running: true,
     phase: 'starting',
     startedAt: new Date().toISOString(),
-    message: 'Starting the USPTO scraper…',
+    message: 'Starting the daily scrape…',
+  };
+
+  const ctx = {
+    days: usptoDays,
+    delay: usptoDelay,
+    limit,
+    fccDelay,
+    fccLimit,
+    push,
   };
 
   let resolveDone;
@@ -82,152 +194,260 @@ export function runScrape(options = {}) {
     resolveDone = resolve;
   });
 
-  if (!fs.existsSync(config.pythonBin)) {
-    state = {
-      ...state,
-      running: false,
-      phase: 'error',
-      error: `Python environment not found at ${config.pythonBin}. Run the setup steps in README.md.`,
-      message: 'Python environment missing.',
-      finishedAt: new Date().toISOString(),
-    };
-    resolveDone(getScrapeState());
-    return { started: false, state: getScrapeState(), done };
-  }
+  const mergedSerials = new Set();
+  const scrapedSerials = [];
+  const results = {};
+  const errors = [];
+  const timers = [];
+  let current = null;
+  let lastSyncAt = 0;
 
-  let child;
-  try {
-    child = spawn(config.pythonBin, args, {
-      cwd: config.root,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
-      windowsHide: true,
-    });
-  } catch (err) {
-    state = {
-      ...state,
-      running: false,
-      phase: 'error',
-      error: `Could not start the scraper: ${err.message}`,
-      message: `Could not start the scraper: ${err.message}`,
-      finishedAt: new Date().toISOString(),
-    };
-    resolveDone(getScrapeState());
-    return { started: false, state: getScrapeState(), done };
-  }
-
-  let stderrTail = '';
-  let doneSummary = null;
-  let finishStarted = false;
-  let buffer = '';
-
-  const handleLine = (line) => {
-    const space = line.indexOf(' ');
-    const kind = space === -1 ? line : line.slice(0, space);
-    const raw = space === -1 ? '' : line.slice(space + 1);
-    let data = null;
-    try {
-      data = raw ? JSON.parse(raw) : null;
-    } catch {
-      data = null;
+  const syncCurrent = () => {
+    if (!current) return;
+    const { leads } = readResult(current.outFile);
+    const fresh = leads.filter((lead) => lead && lead.serial && !current.merged.has(String(lead.serial)));
+    if (!fresh.length) return;
+    const merged = mergeLeads(fresh);
+    for (const lead of fresh) {
+      const serial = String(lead.serial);
+      current.merged.add(serial);
+      if (!mergedSerials.has(serial)) {
+        mergedSerials.add(serial);
+        scrapedSerials.push(serial);
+      }
     }
-    if (kind === 'PROGRESS' && data) {
-      state.phase = data.phase || state.phase;
-      if (Number.isFinite(data.scanned)) state.scanned = data.scanned;
-      if (Number.isFinite(data.total)) state.total = data.total;
-      if (Number.isFinite(data.added)) state.added = data.added;
-      if (Number.isFinite(data.skippedKnown)) state.skippedKnown = data.skippedKnown;
-      if (Number.isFinite(data.noEmail)) state.noEmail = data.noEmail;
-      if (data.message) state.message = data.message;
-      if (data.serial) state.lastSerial = data.serial;
-    } else if (kind === 'LOG' && data?.message) {
-      state.message = data.message;
-    } else if (kind === 'ERROR') {
-      const message = (data && (data.message || data.error)) || raw || 'Scraper error';
-      state.error = message;
-      state.message = message;
-    } else if (kind === 'DONE' && data) {
-      doneSummary = data;
-    }
+    current.added += merged.added;
+    lastSyncAt = Date.now();
+    state.sources = { ...state.sources, [current.key]: { ...state.sources[current.key], added: current.added } };
   };
 
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (line) handleLine(line);
-    }
-  });
-
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk) => {
-    stderrTail = (stderrTail + chunk).slice(-1600);
-  });
-
-  const finish = async (code, spawnError) => {
-    if (finishStarted) return;
-    finishStarted = true;
-    if (buffer.trim()) handleLine(buffer.trim());
-
-    let merged = { added: 0, updated: 0 };
-    let scrapedSerials = [];
-    let scrapedCount = 0;
-    try {
-      if (fs.existsSync(outFile)) {
-        const result = JSON.parse(fs.readFileSync(outFile, 'utf8'));
-        const leads = Array.isArray(result.leads) ? result.leads : [];
-        scrapedCount = leads.length;
-        scrapedSerials = leads.map((lead) => String(lead.serial));
-        if (leads.length) merged = mergeLeads(leads);
-        updateMeta({ lastScrapeAt: new Date().toISOString(), lastScrape: result.meta || null });
+  const runChild = (def) =>
+    new Promise((resolve) => {
+      let child;
+      try {
+        child = spawn(config.pythonBin, def.args, {
+          cwd: config.root,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+          windowsHide: true,
+        });
+      } catch (err) {
+        resolve({ code: 1, error: `Could not start the scraper: ${err.message}` });
+        return;
       }
+
+      let stderrTail = '';
+      let buffer = '';
+      let childError = null;
+      let doneSummary = null;
+      let sawOutput = false;
+
+      const handleLine = (line) => {
+        const space = line.indexOf(' ');
+        const kind = space === -1 ? line : line.slice(0, space);
+        const raw = space === -1 ? '' : line.slice(space + 1);
+        let data = null;
+        try {
+          data = raw ? JSON.parse(raw) : null;
+        } catch {
+          data = null;
+        }
+        if (kind === 'PROGRESS' && data) {
+          state.phase = data.phase || state.phase;
+          state.source = def.label;
+          if (Number.isFinite(data.scanned)) state.scanned = data.scanned;
+          if (Number.isFinite(data.total)) state.total = data.total;
+          if (data.message) state.message = data.message;
+          if (data.serial) state.lastSerial = data.serial;
+          const src = state.sources[def.key] || emptySourceState();
+          src.phase = data.phase || src.phase;
+          if (Number.isFinite(data.scanned)) src.scanned = data.scanned;
+          if (Number.isFinite(data.total)) src.total = data.total;
+          if (Number.isFinite(data.skippedKnown)) src.skippedKnown = data.skippedKnown;
+          if (Number.isFinite(data.noEmail)) src.noEmail = data.noEmail;
+          state.sources = { ...state.sources, [def.key]: src };
+          sawOutput = true;
+          if (Date.now() - lastSyncAt >= SYNC_EVERY_MS) syncCurrent();
+        } else if (kind === 'LOG' && data?.message) {
+          state.source = def.label;
+          state.message = data.message;
+        } else if (kind === 'ERROR') {
+          childError = (data && (data.message || data.error)) || raw || 'Scraper error';
+          state.error = childError;
+        } else if (kind === 'DONE' && data) {
+          doneSummary = data;
+        }
+      };
+
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        let index;
+        while ((index = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
+          if (line) handleLine(line);
+        }
+      });
+
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => {
+        stderrTail = (stderrTail + chunk).slice(-1600);
+      });
+
+      let settled = false;
+      const settle = (code, spawnError) => {
+        if (settled) return;
+        settled = true;
+        if (buffer.trim()) handleLine(buffer.trim());
+        syncCurrent();
+        let error = spawnError || childError || null;
+        if (!error && code !== 0) {
+          error = cleanStderr(stderrTail) || `Scraper exited with code ${code}.`;
+        }
+        const src = state.sources[def.key] || emptySourceState();
+        src.phase = error ? 'error' : 'done';
+        src.error = error;
+        const imports = readResult(def.outFile).meta || {};
+        if (Number.isFinite(imports.skippedKnown)) src.skippedKnown = Math.max(src.skippedKnown, imports.skippedKnown);
+        if (Number.isFinite(imports.noEmail)) src.noEmail = Math.max(src.noEmail, imports.noEmail);
+        state.sources = { ...state.sources, [def.key]: src };
+        results[def.key] = readResult(def.outFile).meta;
+        if (error) errors.push(`${def.label}: ${error}`);
+        void sawOutput;
+        void doneSummary;
+        resolve({ code, error });
+      };
+
+      child.on('error', (err) => settle(1, `Could not start the scraper: ${err.message}`));
+      child.on('close', (code) => settle(code ?? 1));
+    });
+
+  const finish = async () => {
+    for (const timer of timers) clearInterval(timer);
+    syncCurrent();
+    current = null;
+
+    const allLeads = [];
+    for (const key of Object.keys(results)) {
+      const read = readResult(path.join(config.dataDir, `scrape-result-${key}.json`));
+      allLeads.push(...read.leads);
+    }
+    const combinedMeta = {
+      generatedAt: new Date().toISOString(),
+      status: errors.length ? 'error' : 'done',
+      days: usptoDays,
+      classes: config.uspto.classes,
+      fccTargetDate: results.fcc?.targetDate || null,
+      fccFallbackToLatest: Boolean(results.fcc?.fallbackToLatest),
+      totalMatches: (results.uspto?.totalMatches || 0) + (results.fcc?.totalMatches || 0),
+      sources: results,
+      error: errors.length ? errors.join(' | ') : null,
+    };
+    try {
+      fs.writeFileSync(
+        path.join(config.dataDir, 'scrape-result.json'),
+        JSON.stringify({ meta: combinedMeta, leads: allLeads }, null, 2),
+      );
     } catch (err) {
-      state.error = state.error || `Could not read scraper output: ${err.message}`;
+      errors.push(`Could not write scrape-result.json: ${err.message}`);
+    }
+
+    const newSerials = allLeads.map((lead) => String(lead.serial));
+    // Push every lead that has an email and is not in the target yet (autoSync filters).
+    const pushSerials = loadLeads()
+      .filter((lead) => lead.email)
+      .map((lead) => String(lead.serial));
+    const newCount = scrapedSerials.length;
+    const totalAdded = Object.values(state.sources).reduce((sum, s) => sum + (s.added || 0), 0);
+    state.added = totalAdded;
+    state.scraped = newCount;
+    state.skippedKnown = Object.values(state.sources).reduce((sum, s) => sum + (s.skippedKnown || 0), 0);
+
+    try {
+      updateMeta({ lastScrapeAt: new Date().toISOString(), lastScrape: combinedMeta });
+    } catch {
+      /* ignore meta write errors */
     }
 
     state.running = false;
     state.finishedAt = new Date().toISOString();
-    state.scraped = scrapedCount;
-    state.added = merged.added;
 
-    if (spawnError) {
+    if (errors.length) {
       state.phase = 'error';
-      state.error = spawnError;
-      state.message = spawnError;
-    } else if (code !== 0) {
-      state.phase = 'error';
-      state.error =
-        state.error || doneSummary?.error || cleanStderr(stderrTail) || `Scraper exited with code ${code}.`;
+      state.error = errors.join(' | ');
       state.message = state.error;
     } else {
       state.phase = 'done';
       state.error = null;
-      const skipped = state.skippedKnown || 0;
-      state.message = `Done. ${merged.added} new lead${merged.added === 1 ? '' : 's'} added${skipped ? ` (${skipped} already saved)` : ''}.`;
-      if (push && scrapedSerials.length) {
-        try {
-          state.push = await autoSync(scrapedSerials);
-        } catch (err) {
-          state.push = { error: err.message };
-        }
-      }
-      if (state.push) {
-        const parts = [];
-        if (state.push.airtable?.pushed) parts.push(`Airtable +${state.push.airtable.pushed}`);
-        if (state.push.zapier?.pushed) parts.push(`Zapier +${state.push.zapier.pushed}`);
-        if (state.push.airtable?.error) parts.push(`Airtable: ${state.push.airtable.error}`);
-        if (state.push.zapier?.error) parts.push(`Zapier: ${state.push.zapier.error}`);
-        if (parts.length) state.message += ` ${parts.join(' · ')}`;
-      }
+      const parts = [`USPTO ${state.sources.uspto.added || 0}`, `FCC ${state.sources.fcc.added || 0}`];
+      state.message = `Done. ${totalAdded} new lead${totalAdded === 1 ? '' : 's'} (${parts.join(', ')})${
+        state.skippedKnown ? ` · ${state.skippedKnown} already saved` : ''
+      }.`;
     }
 
+    if (push && pushSerials.length) {
+      try {
+        state.push = await autoSync(pushSerials);
+      } catch (err) {
+        state.push = { error: err.message };
+      }
+      const pushed = [];
+      if (state.push?.airtable?.pushed) pushed.push(`Airtable +${state.push.airtable.pushed}`);
+      if (state.push?.zapier?.pushed) pushed.push(`Zapier +${state.push.zapier.pushed}`);
+      if (state.push?.airtable?.error) pushed.push(`Airtable: ${state.push.airtable.error}`);
+      if (state.push?.zapier?.error) pushed.push(`Zapier: ${state.push.zapier.error}`);
+      if (pushed.length) state.message += ` ${pushed.join(' · ')}`;
+    }
+
+    releaseLock();
     resolveDone(getScrapeState());
   };
 
-  child.on('error', (err) => finish(1, `Could not start the scraper: ${err.message}`));
-  child.on('close', (code) => finish(code ?? 1));
+  (async () => {
+    try {
+      for (const key of requested) {
+        if (key === 'fcc' && !config.fcc.enabled) continue;
+        if (key !== 'uspto' && key !== 'fcc') continue;
+        const def = sourceDef(key, ctx);
+        current = { ...def, merged: new Set(), added: 0 };
+        state.source = def.label;
+        state.phase = 'starting';
+        state.scanned = 0;
+        state.total = 0;
+        state.error = null;
+        state.message = key === 'uspto' ? 'Starting the USPTO scraper…' : 'Starting the FCC ID scraper (fccid.io)…';
+        // Start fresh output files so a previous run cannot leak in.
+        try {
+          fs.unlinkSync(def.outFile);
+        } catch {
+          /* no old file */
+        }
+        const keepAlive = setInterval(touchLock, 60_000);
+        const syncTimer = setInterval(syncCurrent, SYNC_EVERY_MS);
+        timers.push(keepAlive, syncTimer);
+        await runChild(def);
+        clearInterval(keepAlive);
+        clearInterval(syncTimer);
+        timers.splice(timers.indexOf(keepAlive), 1);
+        timers.splice(timers.indexOf(syncTimer), 1);
+        lastSyncAt = 0;
+      }
+    } catch (err) {
+      errors.push(`Unexpected error: ${err.message}`);
+    } finally {
+      try {
+        await finish();
+      } catch (err) {
+        state.running = false;
+        state.phase = 'error';
+        state.error = `Scrape finalization failed: ${err.message}`;
+        state.message = state.error;
+        state.finishedAt = new Date().toISOString();
+        releaseLock();
+        resolveDone(getScrapeState());
+      }
+    }
+  })();
 
-  return { started: true, state: getScrapeState(), done };
+  return { started: true, state, done };
 }

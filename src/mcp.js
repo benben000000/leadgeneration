@@ -154,18 +154,21 @@ export function extractTables(data) {
 /** Fields written to Airtable (keys match the table created by setup_airtable.mjs). */
 export function airtableFields(lead) {
   return {
+    Source: lead.source || 'USPTO',
     Serial: String(lead.serial || ''),
     Mark: lead.mark || 'Design-only mark',
     Owner: lead.owner || '',
     Email: lead.email || '',
+    Phone: lead.phone || (lead.phones || [])[0] || '',
+    Website: lead.website || '',
     'Filing Date': lead.filingDate || '',
     'Filed ITU': Boolean(lead.itu),
-    Basis: lead.basis || '1(b)',
-    Class: (lead.classes || []).join(', '),
+    Basis: lead.basis || '',
+    Class: (lead.classes || []).join(', ') || lead.equipmentClass || '',
     Category: lead.category || '',
     Status: lead.status || '',
     'Goods & Services': (lead.goodsServices || '').slice(0, 9000),
-    'TSDR Link': lead.tsdrUrl || '',
+    'TSDR Link': lead.sourceUrl || lead.tsdrUrl || '',
   };
 }
 
@@ -239,22 +242,33 @@ async function callZapierTool(name, args) {
 }
 
 export function leadSummary(lead) {
-  return [
+  const source = lead.source === 'FCC' ? 'FCC' : 'USPTO';
+  const lines = [
+    `Source: ${source}`,
     `Mark: ${lead.mark || 'Design-only mark'}`,
     `Serial: ${lead.serial}`,
     `Owner: ${lead.owner || ''}`,
     `Email: ${lead.email || ''}`,
+    `Phone: ${lead.phone || (lead.phones || []).join(', ') || ''}`,
     `Filing date: ${lead.filingDate || ''}`,
-    `Filed ITU: ${lead.itu ? 'YES' : 'NO'} (${lead.basis || ''})`,
-    `Category: ${lead.category || ''}`,
-    `Class: ${(lead.classes || []).join(', ')}`,
-    `Status: ${lead.status || ''}`,
-    `TSDR: ${lead.tsdrUrl || ''}`,
-  ].join('\n');
+  ];
+  if (source === 'FCC') {
+    if (lead.model) lines.push(`Model: ${lead.model}`);
+    if (lead.equipmentClass) lines.push(`Equipment class: ${lead.equipmentClass}`);
+    if (lead.website) lines.push(`Website: ${lead.website}`);
+  } else {
+    lines.push(`Filed ITU: ${lead.itu ? 'YES' : 'NO'} (${lead.basis || ''})`);
+  }
+  lines.push(`Category: ${lead.category || ''}`);
+  lines.push(`Class: ${(lead.classes || []).join(', ') || lead.equipmentClass || ''}`);
+  lines.push(`Status: ${lead.status || ''}`);
+  lines.push(`Link: ${lead.sourceUrl || lead.tsdrUrl || ''}`);
+  return lines.join('\n');
 }
 
 export function leadFields(lead) {
   return {
+    source: lead.source === 'FCC' ? 'FCC' : 'USPTO',
     serial: lead.serial || '',
     mark: lead.mark || 'Design-only mark',
     wordmark: lead.mark || '',
@@ -266,15 +280,21 @@ export function leadFields(lead) {
     filingDate: lead.filingDate || '',
     filing_date: lead.filingDate || '',
     filedDate: lead.filingDate || '',
-    basis: lead.basis || '1(b)',
-    itu: lead.itu ? 'YES' : 'NO',
+    phone: lead.phone || (lead.phones || [])[0] || '',
+    phones: (lead.phones || []).join(', '),
+    website: lead.website || '',
+    basis: lead.basis || '',
+    itu: lead.itu ? 'YES' : lead.source === 'FCC' ? 'N/A' : 'NO',
     category: lead.category || '',
-    classes: (lead.classes || []).join(', '),
+    classes: (lead.classes || []).join(', ') || lead.equipmentClass || '',
+    equipmentClass: lead.equipmentClass || '',
+    model: lead.model || '',
     status: lead.status || '',
     statusDate: lead.statusDate || '',
     goodsServices: lead.goodsServices || '',
-    tsdrUrl: lead.tsdrUrl || '',
-    url: lead.tsdrUrl || '',
+    tsdrUrl: lead.sourceUrl || lead.tsdrUrl || '',
+    sourceUrl: lead.sourceUrl || lead.tsdrUrl || '',
+    url: lead.sourceUrl || lead.tsdrUrl || '',
     summary: leadSummary(lead),
     payload: lead,
   };

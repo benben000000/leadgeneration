@@ -18,6 +18,7 @@ import { allLeads, leadsToCsv } from './leads.js';
 import { integrationStatus } from './mcp.js';
 import { syncToAirtable, syncToZapier } from './sync.js';
 import { getScrapeState, runScrape } from './scraper.js';
+import { schedulerInfo, startScheduler } from './scheduler.js';
 import * as views from './views.js';
 
 const app = express();
@@ -142,6 +143,7 @@ app.get('/account', requireAuth, (req, res) => {
       leads: allLeads(),
       integrations: integrationStatus(),
       meta: store.loadMeta(),
+      schedule: schedulerInfo(),
     }),
   );
 });
@@ -152,7 +154,7 @@ app.get('/export.csv', requireAuth, (req, res) => {
     return res.redirect(303, '/pricing?paywall=1');
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="uspto-leads.csv"');
+  res.setHeader('Content-Disposition', 'attachment; filename="leadscout-leads.csv"');
   return res.send(leadsToCsv(allLeads()));
 });
 
@@ -228,4 +230,5 @@ app.use((err, req, res, next) => {
 app.listen(config.port, config.host, () => {
   console.log(`Leadscout app:  http://${config.host}:${config.port}`);
   console.log(`Leadscout demo: ${config.demoUrl}/ (start with: npm run demo)`);
+  startScheduler();
 });

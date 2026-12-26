@@ -15,3 +15,6 @@ data/*.tmp
 .freebuff/
 .DS_Store
 npm-debug.log*
+
+# runtime data (accounts, leads, scrape state, lock)
+data/

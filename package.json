@@ -10,6 +10,7 @@
     "demo": "node demo/server.js",
     "dev": "node --watch src/app.js",
     "scrape": "node scripts/run_scrape.mjs",
+    "daily": "node scripts/daily.mjs",
     "mcp:check": "node scripts/mcp_smoke.mjs",
     "airtable:setup": "node scripts/setup_airtable.mjs"
   },

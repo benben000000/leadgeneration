@@ -14,9 +14,31 @@ export function isUnlocked(user, index) {
   return isPremium(user) || index < config.freeLeadLimit;
 }
 
+/** All category labels of a lead (USPTO class categories or FCC categories). */
+export function leadCategories(lead) {
+  if (Array.isArray(lead?.categories) && lead.categories.length) return lead.categories.filter(Boolean);
+  return String(lead?.category || '')
+    .split(/,\s*/)
+    .map((label) => label.trim())
+    .filter(Boolean);
+}
+
+export function categoryText(lead) {
+  return leadCategories(lead).join(', ');
+}
+
 export function leadEmails(lead) {
   const list = Array.isArray(lead.emails) && lead.emails.length ? lead.emails : [lead.email].filter(Boolean);
   return [...new Set(list)];
+}
+
+export function leadPhones(lead) {
+  const list = Array.isArray(lead.phones) && lead.phones.length ? lead.phones : [lead.phone].filter(Boolean);
+  return [...new Set(list)];
+}
+
+export function leadSource(lead) {
+  return lead?.source === 'FCC' ? 'FCC' : 'USPTO';
 }
 
 function csvCell(value) {
@@ -29,18 +51,21 @@ function csvCell(value) {
 
 export function leadsToCsv(leads) {
   const columns = [
+    ['Source', (l) => leadSource(l)],
     ['Serial', (l) => l.serial],
-    ['Mark', (l) => l.mark || ''],
+    ['Mark / Product', (l) => l.mark || ''],
     ['Owner', (l) => l.owner || ''],
     ['Email', (l) => l.email || ''],
+    ['Phone', (l) => leadPhones(l).join(', ')],
+    ['Website', (l) => l.website || ''],
     ['Filing Date', (l) => l.filingDate || ''],
-    ['Filed ITU', (l) => (l.itu ? 'YES' : 'NO')],
+    ['Filed ITU', (l) => (leadSource(l) === 'FCC' ? 'N/A' : l.itu ? 'YES' : 'NO')],
     ['Basis', (l) => l.basis || ''],
-    ['Class', (l) => (l.classes || []).join(', ')],
-    ['Category', (l) => l.category || ''],
+    ['Class', (l) => (l.classes || []).join(', ') || l.equipmentClass || ''],
+    ['Category', (l) => categoryText(l)],
     ['Status', (l) => l.status || ''],
     ['Goods & Services', (l) => l.goodsServices || ''],
-    ['TSDR Link', (l) => l.tsdrUrl || ''],
+    ['Source Link', (l) => l.sourceUrl || l.tsdrUrl || ''],
   ];
   const lines = [columns.map(([name]) => csvCell(name)).join(',')];
   for (const lead of leads) {

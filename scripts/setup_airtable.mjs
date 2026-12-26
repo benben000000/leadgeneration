@@ -27,10 +27,13 @@ const BASE_NAME = 'Lead Generation';
 const TABLE_NAME = config.airtable.tableName || 'Leads';
 
 const FIELDS = [
+  { name: 'Source', type: 'singleLineText' },
   { name: 'Serial', type: 'singleLineText' },
   { name: 'Mark', type: 'singleLineText' },
   { name: 'Owner', type: 'singleLineText' },
   { name: 'Email', type: 'email' },
+  { name: 'Phone', type: 'phoneNumber' },
+  { name: 'Website', type: 'url' },
   { name: 'Filing Date', type: 'date', options: { dateFormat: { name: 'iso', format: 'YYYY-MM-DD' } } },
   { name: 'Filed ITU', type: 'checkbox', options: { icon: 'check', color: 'greenBright' } },
   { name: 'Basis', type: 'singleLineText' },

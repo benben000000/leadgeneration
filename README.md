@@ -1,8 +1,11 @@
-# Leadscout — USPTO trademark lead generation
+# Leadscout — daily USPTO + FCC ID lead generation
 
-Fresh B2B leads from public USPTO trademark filings. The scraper finds **clothing (IC 025) intent-to-use (1(b)) applications filed in the last 7 days**, reads each TSDR record, keeps only filings with a contact email, and stores the lead. Leads are sent to **Airtable** and **Zapier** through their MCP servers.
+Fresh B2B leads from public filings, combined in one list with a category filter:
 
-The project is free to run: Node.js, Python, Scrapling, the Airtable MCP (free plan) and the Zapier MCP (free plan) need no paid services.
+- **USPTO trademarks** — intent-to-use (1(b)) applications filed in the last 7 days, **all classes** (all companies), with the contact email. Phone numbers are not published in TSDR, so USPTO leads have none.
+- **FCC ID applications** — recent applications from [fccid.io](https://fccid.io/), **today in US Eastern time** (or the latest day with data when today is empty), with the applicant's contact email, phone numbers, contacts, device details and website.
+
+Leads are stored once, shown together, and sent to **Airtable** and **Zapier** through their MCP servers. Everything is free: Node.js, Python, Scrapling, the Airtable MCP (free plan) and the Zapier MCP (free plan).
 
 ## What is inside
 
@@ -10,138 +13,129 @@ The project is free to run: Node.js, Python, Scrapling, the Airtable MCP (free p
 | --- | --- | --- |
 | Full app (login, paywall, pricing) | `src/app.js` | `http://127.0.0.1:3000` |
 | Demo copy (no login, results only) | `demo/server.js` | `http://127.0.0.1:3001` |
-| Scraper (Scrapling) | `scraper/scrape_uspto.py` | CLI / API |
+| USPTO scraper (Scrapling) | `scraper/scrape_uspto.py` | CLI / API |
+| FCC ID scraper (fccid.io, Scrapling) | `scraper/scrape_fcc.py` | CLI / API |
+| Runner + daily scheduler | `src/scraper.js`, `src/scheduler.js` | CLI / in-app |
 | MCP clients (Airtable, Zapier) | `src/mcp.js` | - |
 
 ## Quick start
 
 ```bash
-# 1. Node dependencies
 npm install
-
-# 2. Python + Scrapling
 python -m venv .venv
-.venv/Scripts/python -m pip install "scrapling[fetchers]"     # Windows
-# .venv/bin/python -m pip install "scrapling[fetchers]"       # macOS / Linux
+.venv/Scripts/python -m pip install -r scraper/requirements.txt     # Windows
+# .venv/bin/python -m pip install -r scraper/requirements.txt       # macOS / Linux
 
-# 3. Environment
 cp .env.example .env
-
-# 4. Scrape the last 7 days of USPTO filings (about 2.5s per new lead)
-npm run scrape -- --limit 25
-
-# 5. Start the full app and the demo (two terminals)
-npm start        # http://127.0.0.1:3000
-npm run demo     # http://127.0.0.1:3001
+npm run scrape          # one combined run: USPTO + FCC ID
+npm start               # http://127.0.0.1:3000 (also starts the daily scheduler)
+npm run demo            # http://127.0.0.1:3001
 ```
 
 Create an account at `/register`. Every account starts on **Free** (10 leads unlocked). Premium unlocks everything; the Upgrade button is a local test mode (no card is charged).
+
+## Scrapers
+
+### USPTO (`scraper/scrape_uspto.py`)
+
+1. Reads `https://tmsearch.uspto.gov/configuration.json` for the current search URL.
+2. Sends the field-tag query used by **Field tag and search builder** on tmsearch.uspto.gov:
+
+   ```
+   FD:[YYYY-MM-DD TO YYYY-MM-DD] AND (CB:1B OR OB:1B) AND LD:true
+   ```
+
+   `FD:` is the filing date range (7 days by default), `(CB:1B OR OB:1B)` is intent to use, `LD:true` is live. **No class filter** — all companies/classes are included. Add `USPTO_CLASSES=025,018` in `.env` (or `--class 025`) only if you want to narrow it.
+3. For every new serial number, reads the TSDR record and keeps leads whose filed basis is 1(b) **and** that have a contact email.
+4. Category comes from the Nice class (Clothing, Electronics & Software, Cosmetics & Cleaning, … all 45 classes are mapped).
+
+Options: `--days 7`, `--start`, `--end`, `--class`, `--limit N` (0 = all), `--delay 2.5`, `--known`, `--out`, `--max-pages`.
+
+### FCC ID (`scraper/scrape_fcc.py`)
+
+1. Reads the "Recent FCC ID Applications" table on `https://fccid.io/`.
+2. Keeps the rows for **today in `America/New_York`**; when today has no filings (weekend/holiday), it uses the latest day with data.
+3. Reads each FCC ID page and takes the **Responsible Party** and **Non-Technical Contact** (email, phone, name, org), plus the device description, model, equipment class, frequency range, application purpose, related domains and website. Test-lab / TCB emails are kept only in the contacts list, not as the lead email.
+4. Leads without an applicant-side email are skipped. Category is `Electronics`.
+
+Options: `--days 1`, `--start`, `--end`, `--tz America/New_York`, `--limit N` (0 = all), `--delay 2`, `--known`, `--out`.
+
+### Combined run
+
+```bash
+npm run scrape                      # USPTO (last 7 days, all classes) + FCC ID (today US time), no limit, push to MCPs
+npm run scrape -- --only fcc        # FCC ID only
+npm run scrape -- --only uspto
+npm run scrape -- --limit 20 --no-push
+```
+
+`src/scraper.js` runs USPTO first, then FCC ID. Leads are merged into `data/leads.json` **while the run is going** (each source writes `data/scrape-result-<source>.json`), so a long USPTO run keeps its leads even if it is stopped. At the end it writes `data/scrape-result.json`, updates `data/meta.json`, and pushes new leads to Airtable / Zapier.
+
+A `data/scrape.lock` file prevents two runs at the same time (app and CLI).
+
+## Daily schedule (end of the day, US time)
+
+- The web app (`npm start`) starts a scheduler. Every day at **`SCRAPE_AT` in `SCRAPE_TZ`** (default `23:15 America/New_York`) it runs the combined scrapers once, pushes new leads, and sends them to Airtable / Zapier. If the app starts after that time and today's (US date) run has not happened, it runs right away. The last scheduled date is saved in `data/meta.json` (`lastScheduledDate`) so it runs once per US day.
+- Account page shows the schedule and the next run time.
+- CLI / OS scheduler: `npm run daily -- --if-due` runs only when due (same rules, safe to call every hour). `scripts/daily_task.cmd` wraps it for Windows Task Scheduler; `npm run daily` (no flag) runs once now.
+- Turn it off with `SCHEDULE_ENABLED=0`.
+
+Note: the in-app scheduler runs while the app process runs. For runs even when the app is closed, register a Windows task that calls `scripts\daily_task.cmd` every hour (Task Scheduler → Create Basic Task → daily, repeat every 1 hour) or add a cron entry (`0 * * * * cd /path/to/project && npm run daily -- --if-due`).
+
+USPTO rate-limits heavy use. `SCRAPE_DELAY=2.5` is the safe default; the scraper cools down and retries on HTTP 403/429.
 
 ## Pages and URLs
 
 Clean paths only, no `.html` files:
 
-`/` landing · `/login` · `/register` · `/home` · `/leads` · `/leads/:serial` · `/pricing` · `/account` · `/export.csv` (Premium) · `/logout` is a POST to `/logout`
+`/` landing · `/login` · `/register` · `/home` · `/leads` · `/leads/:serial` (USPTO serial or FCC ID) · `/pricing` · `/account` · `/export.csv` (Premium) · `/logout` is a POST to `/logout`
 
-Unknown paths return the 404 page. The client intercepts internal links, fetches the next page, and slides it in. A thin loading bar runs on top while a page loads.
+`/leads` shows the combined list with a **category filter** (`All categories`, Clothing, Electronics, …) and search (Premium). Free accounts unlock the newest `FREE_LEAD_LIMIT` (default 10) leads; locked leads never send the email, owner or real category in the HTML. Search is Premium-only; the category filter works on the unlocked leads for Free accounts.
+
+Unknown paths return the 404 page. Internal links are fetched and slid in; a thin loading bar runs on top while a page loads.
 
 ## Accounts, sessions, paywall
 
-- Passwords are hashed with scrypt (`node:crypto`).
-- Sessions are kept in server memory only. The cookie is a browser session cookie (`HttpOnly`, `SameSite=Lax`, no expiry).
-- `POST /logout` deletes the session on the server and clears the cookie. The client replaces the history entry, and cached pages reload on Back, so Back after logout cannot show a signed-in page.
-- Free plan: the newest `FREE_LEAD_LIMIT` (default 10) leads are unlocked. Locked leads never send the email or owner in the HTML.
-- Pressing a locked lead, search, Export CSV, Refresh, Send to Airtable or Send to Zapier on a Free account opens the paywall modal.
+- Passwords are hashed with scrypt (`node:crypto`). Sessions live in server memory only; the cookie is a session cookie (`HttpOnly`, `SameSite=Lax`, no expiry).
+- `POST /logout` deletes the server session and clears the cookie; the client replaces the history entry, and cached pages reload on Back.
 - Pricing: Free $0 (10 leads) and Premium $`PREMIUM_PRICE`/month (default $29). `POST /api/upgrade` and `POST /api/downgrade` switch the plan in test mode.
-
-## Scraper
-
-`scraper/scrape_uspto.py` uses Scrapling's HTTP `Fetcher` (browser TLS impersonation).
-
-1. Reads `https://tmsearch.uspto.gov/configuration.json` for the current search URL.
-2. Sends the field-tag query used by **Field tag and search builder**:
-
-   ```
-   (IC:025) AND FD:[YYYY-MM-DD TO YYYY-MM-DD] AND (CB:1B OR OB:1B) AND LD:true
-   ```
-
-   `FD:` is the filing date range (7-day gap by default), `IC:025` is clothing, `1B` is intent to use, `LD:true` is live.
-3. For every new serial number, reads the TSDR record (`tsdr-api`, the data behind `https://tsdr.uspto.gov/statusview/sn{serial}`) and keeps only records where the **filed basis is 1(b)** and a **correspondence email** exists.
-4. Writes `data/scrape-result.json` as it goes, so a stopped run keeps its leads.
-
-Options: `--days 7`, `--start`, `--end`, `--class 025,018`, `--limit N`, `--delay 2.5`, `--known data/leads.json`, `--out`, `--max-pages`.
-
-USPTO rate-limits heavy use. Keep `SCRAPE_DELAY` at 2.5s or more. The scraper cools down and retries on HTTP 403/429.
-
-### Run it every day
-
-Schedule one command per day (for example Windows Task Scheduler, cron, or a GitHub Action runner):
-
-```bash
-npm run scrape
-```
-
-New leads are merged into `data/leads.json` (deduplicated by serial) and pushed to any connected Airtable / Zapier MCP. Use `--no-push` to skip pushing.
 
 ## Airtable MCP
 
-- Server: `https://mcp.airtable.com/mcp` (free on all plans, including Free)
-- Auth for this app: Personal Access Token with scopes `data.records:read`, `data.records:write`, `schema.bases:read`, `schema.bases:write`, `workspacesAndBases:read`
-- The token also needs your workspace (or all workspaces) under **Access**, because `create_base` needs a workspace id.
-
-Setup:
-
-1. Create a token: <https://airtable.com/create/tokens/new?scopes=data.records:read,data.records:write,schema.bases:read,schema.bases:write,workspacesAndBases:read&name=Leadscout> and add your workspace under Access.
-2. Put it in `.env` as `AIRTABLE_PAT=...` (the `AIRTABLE_*` demo values in `.env.example` are placeholders; a real token looks like `pat...`).
-3. Run `npm run airtable:setup` — it creates the **Lead Generation** base with a **Leads** table and saves `AIRTABLE_BASE_ID` / `AIRTABLE_TABLE_ID` to `.env`.
-4. Check: `npm run mcp:check -- airtable`
-5. Restart the app.
-
-`Leads` table columns: Serial, Mark, Owner, Email, Filing Date, Filed ITU, Basis, Class, Category, Status, Goods & Services, TSDR Link.
+- Server: `https://mcp.airtable.com/mcp` (free on all plans).
+- Auth: Personal Access Token with scopes `data.records:read`, `data.records:write`, `schema.bases:read`, `schema.bases:write`, `workspacesAndBases:read`; the token needs your workspace under **Access** (for `create_base`).
+- Setup: put `AIRTABLE_PAT` in `.env`, run `npm run airtable:setup` (creates/finds the **Lead Generation** base and **Leads** table, adds missing columns, saves `AIRTABLE_BASE_ID` / `AIRTABLE_TABLE_ID`), check with `npm run mcp:check -- airtable`, restart the app.
+- `Leads` columns: Source, Serial, Mark, Owner, Email, Phone, Website, Filing Date, Filed ITU, Basis, Class, Category, Status, Goods & Services, TSDR Link.
+- The MCP write tool wants field IDs (`fld…`); the app reads the table schema and maps column names to IDs on every push.
 
 ## Zapier MCP
 
-- Server: `https://mcp.zapier.com/api/v1/connect` (Zapier Free plan includes MCP)
-- Auth for this app: connection token from <https://mcp.zapier.com> (AI client: **Other**)
-- Destination used here: **Zapier Tables** (`Leadscout Leads` table) — it needs no extra account login.
+- Server: `https://mcp.zapier.com/api/v1/connect`, token from <https://mcp.zapier.com> (client **Other**). Destination: **Zapier Tables** (`Leadscout Leads`), no extra login.
+- The app calls `execute_zapier_write_action {selected_api, action, tool_name, params}` once per lead (`ZAPIER_APP=TableCLIAPI`, `ZAPIER_ACTION=create_record`, `ZAPIER_TOOL_NAME=zapier_tables_create_record`). `ZAPIER_TOOL_ARGS` is a JSON template with placeholders `{{source}}` `{{serial}}` `{{mark}}` `{{owner}}` `{{email}}` `{{phone}}` `{{phones}}` `{{website}}` `{{filingDate}}` `{{itu}}` `{{basis}}` `{{classes}}` `{{category}}` `{{status}}` `{{goodsServices}}` `{{tsdrUrl}}` `{{summary}}`.
+- Table columns: Serial, Mark, Owner, Email, Filing Date, Filed ITU, Basis, Class, Category, Status, Goods & Services, TSDR Link, Source, Phone, Website.
+- To use another Zapier app: enable its actions on the Zapier MCP server and set `ZAPIER_APP`/`ZAPIER_ACTION`/`ZAPIER_TOOL_NAME`/`ZAPIER_TOOL_ARGS`. Leave `ZAPIER_APP`/`ZAPIER_ACTION` empty to call one tool by `ZAPIER_TOOL_NAME` directly.
 
-How it works: the Zapier MCP server exposes the generic write tool `execute_zapier_write_action {selected_api, action, tool_name, params}`. The app calls it once per new lead with `ZAPIER_APP=TableCLIAPI`, `ZAPIER_ACTION=create_record`, `ZAPIER_TOOL_NAME=zapier_tables_create_record` and a JSON `ZAPIER_TOOL_ARGS` template that maps the lead fields to the table columns:
-
-```
-ZAPIER_TOOL_ARGS={"table_id":"<table id>","new__data__f1":"{{serial}}","new__data__f2":"{{mark}}",...}
-```
-
-Placeholders: `{{serial}}` `{{mark}}` `{{owner}}` `{{email}}` `{{filingDate}}` `{{itu}}` `{{basis}}` `{{classes}}` `{{category}}` `{{status}}` `{{goodsServices}}` `{{tsdrUrl}}` `{{summary}}`.
-
-Setup:
-
-1. Open <https://mcp.zapier.com>, create a server, choose **Other** as the AI client, generate the connection token and put it in `.env` as `ZAPIER_MCP_TOKEN=...`.
-2. Make the Zapier Tables actions available to the token (once): the app only needs `TableCLIAPI` / `create_record`. With the token saved, this is done through the MCP tool `enable_zapier_action {selected_api: "TableCLIAPI", action: "*"}`.
-3. Create the table and its columns (once). `npm run mcp:check -- zapier` should show the send mode.
-4. Fill `ZAPIER_APP`, `ZAPIER_ACTION`, `ZAPIER_TOOL_NAME` and `ZAPIER_TOOL_ARGS` in `.env`.
-5. Restart the app. Send leads from **Leads → Send to Zapier** (Premium) or during a refresh.
-
-To send to a different Zapier app (Google Sheets, Webhooks by Zapier, …), enable that app's actions on your Zapier MCP server and set `ZAPIER_APP` (`selected_api`), `ZAPIER_ACTION`, `ZAPIER_TOOL_NAME` and `ZAPIER_TOOL_ARGS` to match it. If you leave `ZAPIER_APP` and `ZAPIER_ACTION` empty, the app instead calls the single tool named `ZAPIER_TOOL_NAME` directly (args are mapped from its tool schema, or from `ZAPIER_TOOL_ARGS`).
-
-`.mcp.json` also lists both servers for MCP-capable editors and agents.
+`.mcp.json` lists both servers for MCP-capable editors.
 
 ## API
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/me` | Session user and scrape state |
-| GET | `/api/scrape/status` | Live scrape progress |
-| POST | `/api/refresh` | Premium: start a scrape now |
+| GET | `/api/scrape/status` | Live scrape progress (both sources) |
+| POST | `/api/refresh` | Premium: start the combined scrape now |
 | POST | `/api/sync/airtable` | Premium: push new leads (or one `serial`) |
 | POST | `/api/sync/zapier` | Premium: send new leads (or one `serial`) |
 | POST | `/api/upgrade`, `/api/downgrade` | Switch plan (test mode) |
 
 ## Data
 
-`data/` is not committed: `users.json`, `leads.json`, `meta.json`, `scrape-result.json`. `demo/seed-leads.json` is a snapshot the demo falls back to when `data/leads.json` is empty.
+`data/` is not committed: `users.json`, `leads.json`, `meta.json`, `scrape-result.json`, `scrape-result-uspto.json`, `scrape-result-fcc.json`, `scrape.lock`. `demo/seed-leads.json` is a snapshot the demo falls back to when `data/leads.json` is empty.
+
+Lead fields: `serial` (USPTO serial or FCC ID), `source` (`USPTO`/`FCC`), `mark`, `owner`, `email`, `emails`, `phone`, `phones`, `filingDate`, `category`, `categories`, `website`, `sourceUrl`; USPTO adds `classes`, `basis`, `itu`, `goodsServices`, `status`, `attorney`, `location`; FCC adds `model`, `equipmentClass`, `frequency`, `applicationPurpose`, `relatedDomains`, `contacts`.
 
 ## Going to production
 
 - Set `COOKIE_SECURE=1` and serve over HTTPS.
-- Sessions are in memory (single process). For several server instances, move sessions to a shared store.
+- Sessions are in memory (single process).
 - Connect a real payment provider if you want paid upgrades; the plan fields and paywall checks are already in place.

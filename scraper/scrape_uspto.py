@@ -4,7 +4,9 @@
 Pipeline
   1. Search the USPTO Trademark Search backend with field tags (the same
      backend behind "Field tag and search builder" on tmsearch.uspto.gov):
-         (IC:025) AND FD:[start TO end] AND (CB:1B OR OB:1B) AND LD:true
+         FD:[start TO end] AND (CB:1B OR OB:1B) AND LD:true
+     All classes (all companies) are included by default. Pass --class 025
+     to narrow the search to specific international classes.
   2. For each new serial number, read the TSDR record and keep the lead only
      when the filed basis is Intent To Use, 1(b), and an email exists.
   3. Write leads to JSON and print PROGRESS lines so the web app can show
@@ -50,13 +52,51 @@ SOURCE_FIELDS = [
     "attorney",
 ]
 CATEGORY_BY_CLASS = {
+    "001": "Chemicals",
+    "002": "Paints & Coatings",
+    "003": "Cosmetics & Cleaning",
+    "004": "Lubricants & Fuels",
+    "005": "Pharmaceuticals",
+    "006": "Metal Products",
+    "007": "Machinery",
+    "008": "Hand Tools",
+    "009": "Electronics & Software",
+    "010": "Medical Devices",
+    "011": "Lighting & Appliances",
+    "012": "Vehicles",
+    "013": "Firearms",
     "014": "Jewelry",
+    "015": "Musical Instruments",
+    "016": "Paper & Printing",
+    "017": "Rubber & Plastics",
     "018": "Bags & Leather",
+    "019": "Building Materials",
+    "020": "Furniture",
+    "021": "Household Utensils",
+    "022": "Ropes & Textiles",
+    "023": "Yarns & Threads",
     "024": "Fabrics",
     "025": "Clothing",
+    "026": "Lace & Buttons",
+    "027": "Floor Coverings",
     "028": "Toys & Sports",
+    "029": "Meat & Processed Foods",
+    "030": "Staple Foods",
+    "031": "Agricultural Products",
+    "032": "Beer & Non-Alcoholic Drinks",
+    "033": "Wines & Spirits",
+    "034": "Tobacco",
     "035": "Advertising & Business",
+    "036": "Insurance & Finance",
+    "037": "Construction & Repair",
+    "038": "Telecommunications",
+    "039": "Transportation & Travel",
+    "040": "Material Treatment",
     "041": "Education & Entertainment",
+    "042": "Computer & Software Services",
+    "043": "Food Services & Hotels",
+    "044": "Medical & Beauty Services",
+    "045": "Legal & Security Services",
 }
 
 
@@ -149,8 +189,11 @@ def discover_endpoints() -> tuple[str, str]:
 
 
 def build_query(classes: list[str], start: str, end: str) -> str:
-    class_clause = " OR ".join(f"IC:{c.zfill(3)}" for c in classes)
-    return f"({class_clause}) AND FD:[{start} TO {end}] AND (CB:1B OR OB:1B) AND LD:true"
+    date_clause = f"FD:[{start} TO {end}]"
+    if classes:
+        class_clause = " OR ".join(f"IC:{c.zfill(3)}" for c in classes)
+        return f"({class_clause}) AND {date_clause} AND (CB:1B OR OB:1B) AND LD:true"
+    return f"{date_clause} AND (CB:1B OR OB:1B) AND LD:true"
 
 
 def search_page(search_url: str, query: str, offset: int, size: int):
@@ -249,26 +292,33 @@ def parse_detail(data: dict, serial: str, target_classes: list[str], category_ov
 
     mark = as_text(meta.get("wordmark"))
     filing_date = as_text(meta.get("filingDate"))[:10]
+    tsdr_url = TSDR_STATUS_URL % serial
 
     lead = {
         "serial": str(meta.get("serialNumber") or serial),
+        "source": "USPTO",
         "mark": mark,
         "owner": as_text(first_ip.get("name")),
         "ownerEntity": as_text(first_ip.get("legalEntityStatementTx")),
         "email": emails[0],
         "emails": emails,
+        "phone": "",
+        "phones": [],
         "filingDate": filing_date,
         "basis": "1(b)",
         "filedBasis": basis_list,
         "itu": True,
         "classes": class_numbers,
         "category": ", ".join(categories) if categories else "Other",
+        "categories": categories or ["Other"],
         "goodsServices": " | ".join(goods_parts)[:4000],
         "status": as_text(meta.get("caseStatus")),
         "statusDate": as_text(meta.get("statusDate"))[:10],
         "attorney": as_text(meta.get("attorney")),
         "location": location_from(first_ip),
-        "tsdrUrl": TSDR_STATUS_URL % serial,
+        "website": "",
+        "sourceUrl": tsdr_url,
+        "tsdrUrl": tsdr_url,
         "scrapedAt": now_iso(),
     }
     return lead, "ok"
@@ -298,7 +348,7 @@ def main() -> int:
     parser.add_argument("--days", type=int, default=7, help="Filing date window in days (default 7)")
     parser.add_argument("--start", default="", help="Window start YYYY-MM-DD (overrides --days)")
     parser.add_argument("--end", default="", help="Window end YYYY-MM-DD (default today)")
-    parser.add_argument("--class", dest="classes", default="025", help="International classes, comma separated")
+    parser.add_argument("--class", dest="classes", default="", help="International classes, comma separated (default: all classes)")
     parser.add_argument("--category", default="", help="Override category label for all hits")
     parser.add_argument("--limit", type=int, default=0, help="Max new leads to fetch (0 = all)")
     parser.add_argument("--delay", type=float, default=2.5, help="Seconds between TSDR detail requests")
@@ -324,8 +374,6 @@ def main() -> int:
         return 2
 
     classes = [c.strip().zfill(3) for c in args.classes.split(",") if c.strip()]
-    if not classes:
-        classes = ["025"]
 
     known = load_known(args.known)
     seen: set[str] = set()

@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Daily scraper runner.
+ * Daily scraper runner: USPTO trademarks (all classes, intent-to-use, email)
+ * + FCC ID applications (fccid.io, today in US time / latest day).
  *
- *   npm run scrape                       # last 7 days, class 025, ITU only, push to MCPs
- *   npm run scrape -- --days 7 --limit 25 --delay 3 --no-push
- *
- * Schedule this once a day (cron, Task Scheduler, GitHub Action, ...).
+ *   npm run scrape
+ *   npm run scrape -- --only fcc
+ *   npm run scrape -- --only uspto --days 2 --limit 20 --delay 3 --no-push
  */
 import { config } from '../src/config.js';
-import { runScrape } from '../src/scraper.js';
 import { allLeads } from '../src/leads.js';
 import { integrationStatus } from '../src/mcp.js';
+import { runScrape } from '../src/scraper.js';
 
 const argv = process.argv.slice(2);
 function flag(name, fallback = null) {
@@ -20,27 +20,36 @@ function flag(name, fallback = null) {
   return next && !next.startsWith('--') ? next : true;
 }
 
+const only = String(flag('only', '') || '').toLowerCase();
+const sources = only === 'uspto' || only === 'fcc' ? [only] : ['uspto', 'fcc'];
 const days = Number(flag('days', config.uspto.days));
 const limit = Number(flag('limit', 0));
 const delay = Number(flag('delay', config.uspto.delay));
+const fccDelay = Number(flag('fcc-delay', config.fcc.delay));
 const push = !argv.includes('--no-push');
 
-console.log('USPTO lead scrape');
-console.log(`  window:   last ${days} day(s)`);
-console.log(`  classes:  ${config.uspto.classes.join(', ')}`);
-console.log(`  filter:   intent to use (1(b)) only, with email`);
-console.log(`  delay:    ${delay}s between TSDR requests`);
+console.log('Leadscout daily scrape');
+console.log(`  sources:  ${sources.map((s) => (s === 'uspto' ? 'USPTO trademarks' : 'FCC ID (fccid.io)')).join(' + ')}`);
+console.log(
+  `  USPTO:    last ${days} day(s), ${config.uspto.classes.length ? `classes ${config.uspto.classes.join(', ')}` : 'all classes'}, intent to use only, with email, delay ${delay}s`,
+);
+console.log(
+  `  FCC:      ${config.fcc.days === 1 ? 'today' : `last ${config.fcc.days} days`} in ${config.fcc.timeZone} (latest day when empty), delay ${fccDelay}s`,
+);
 console.log('');
 
-const run = runScrape({ days, limit, delay, push });
-let lastMessage = '';
+const run = runScrape({ days, limit, delay, fccDelay, push, sources });
+if (!run.started) {
+  console.log(`Not started: ${run.state.message || 'another scrape is already running.'}`);
+  process.exit(1);
+}
 
+let lastMessage = '';
 const timer = setInterval(() => {
-  const state = run.state;
-  const msg = state.message || '';
+  const msg = run.state.message || '';
   if (msg && msg !== lastMessage) {
     lastMessage = msg;
-    console.log(`[${state.phase}] ${msg}`);
+    console.log(`[${run.state.phase}] ${msg}`);
   }
 }, 800);
 
@@ -50,7 +59,11 @@ clearInterval(timer);
 console.log('');
 console.log(`Scrape finished: ${finalState.phase}`);
 console.log(`  message: ${finalState.message || '(none)'}`);
-console.log(`  added:   ${finalState.added}   scraped: ${finalState.scraped}   skipped (known): ${finalState.skippedKnown}`);
+console.log(
+  `  new leads: ${finalState.added}   scraped: ${finalState.scraped}   already saved: ${finalState.skippedKnown}`,
+);
+console.log(`  USPTO: ${JSON.stringify(finalState.sources.uspto)}`);
+console.log(`  FCC:   ${JSON.stringify(finalState.sources.fcc)}`);
 if (finalState.push) console.log(`  pushed:  ${JSON.stringify(finalState.push)}`);
 
 const status = integrationStatus();

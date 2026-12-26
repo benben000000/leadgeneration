@@ -64,6 +64,30 @@ export function updateUser(id, patch) {
 
 /* ------------------------------- leads -------------------------------- */
 
+/** Fill the fields that older leads (saved before FCC leads existed) may lack. */
+export function normalizeLead(lead) {
+  const source = lead.source || 'USPTO';
+  let categories = Array.isArray(lead.categories) ? lead.categories.filter(Boolean) : [];
+  if (!categories.length) {
+    categories = String(lead.category || '')
+      .split(/,\s*/)
+      .map((label) => label.trim())
+      .filter(Boolean);
+  }
+  const emails = Array.isArray(lead.emails) && lead.emails.length ? lead.emails : [lead.email].filter(Boolean);
+  const phones = Array.isArray(lead.phones) ? lead.phones : lead.phone ? [lead.phone] : [];
+  return {
+    ...lead,
+    source,
+    categories,
+    category: lead.category || categories.join(', '),
+    emails,
+    phones,
+    phone: lead.phone || phones[0] || '',
+    sourceUrl: lead.sourceUrl || lead.tsdrUrl || '',
+  };
+}
+
 export function sortLeads(leads) {
   return [...leads].sort((a, b) => {
     const byDate = String(b.filingDate || '').localeCompare(String(a.filingDate || ''));
@@ -74,7 +98,7 @@ export function sortLeads(leads) {
 
 export function loadLeads() {
   const data = readJson(leadsFile, { leads: [] });
-  return Array.isArray(data.leads) ? data.leads : [];
+  return Array.isArray(data.leads) ? data.leads.map(normalizeLead) : [];
 }
 
 export function saveLeads(leads) {
@@ -86,8 +110,9 @@ export function mergeLeads(incoming) {
   const bySerial = new Map(loadLeads().map((lead) => [String(lead.serial), lead]));
   let added = 0;
   let updated = 0;
-  for (const lead of incoming) {
-    if (!lead || !lead.serial) continue;
+  for (const raw of incoming) {
+    if (!raw || !raw.serial) continue;
+    const lead = normalizeLead(raw);
     const key = String(lead.serial);
     const existing = bySerial.get(key);
     if (!existing) {

@@ -353,20 +353,29 @@
 
   /* ------------------------------ search ----------------------------- */
 
-  function applySearch(query) {
-    const term = String(query || '').trim().toLowerCase();
+  function applyFilters() {
+    const search = $('#lead-search');
+    const category = $('#lead-category');
+    const term = String(search?.value || '').trim().toLowerCase();
+    const cat = String(category?.value || '');
     const rows = $$('[data-lead-row]');
     let shown = 0;
     for (const row of rows) {
-      const hit = !term || (row.dataset.search || '').includes(term);
+      const cats = String(row.dataset.categories || '')
+        .split('|')
+        .filter(Boolean);
+      const hitTerm = !term || (row.dataset.search || '').includes(term);
+      const hitCat = !cat || cats.includes(cat);
+      const hit = hitTerm && hitCat;
       row.hidden = !hit;
       if (hit) shown += 1;
     }
     const count = $('[data-result-count]');
     if (count) {
-      count.textContent = term
-        ? `${shown} matching lead${shown === 1 ? '' : 's'}`
-        : count.dataset.total || `${rows.length} leads`;
+      count.textContent =
+        term || cat
+          ? `${shown} matching lead${shown === 1 ? '' : 's'}`
+          : count.dataset.total || `${rows.length} leads`;
     }
     const empty = $('[data-search-empty]');
     if (empty) empty.hidden = shown !== 0 || rows.length === 0;
@@ -535,7 +544,13 @@
     const input = e.target.closest('#lead-search');
     if (!input) return;
     if (!isDemo && body.dataset.plan === 'free') return;
-    applySearch(input.value);
+    applyFilters();
+  });
+
+  document.addEventListener('change', (e) => {
+    const select = e.target.closest('#lead-category');
+    if (!select) return;
+    applyFilters();
   });
 
   document.addEventListener('keydown', (e) => {
@@ -558,8 +573,7 @@
       setTimeout(openPaywall, 120);
     }
     if (isDemo) return;
-    const search = $('#lead-search');
-    if (search && body.dataset.plan === 'premium' && search.value) applySearch(search.value);
+    applyFilters();
     syncScrapeBox();
   }
 
