@@ -52,6 +52,7 @@ INDUSTRIES = [
     "Manufacturing & Industrial",
     "Transport & Logistics",
     "Sports & Entertainment",
+    "Nonprofit & Community",
     "Other",
 ]
 
@@ -80,21 +81,35 @@ NAICS_INDUSTRY = {
 }
 
 KEYWORDS = [
-    (r"\b(software|saas|technolog|tech\b|apps?\b|digital|cyber|cloud|web|computer|electronics?|data|it solutions?|analytics|robotics)\b", "Technology & Software"),
-    (r"\b(cloth|apparel|fashion|boutique|wear|tailor|shoes?|jewel|accessor|textile|fabric)\b", "Apparel & Fashion"),
-    (r"\b(restaurant|cafe|café|coffee|pizza|baker|bakery|foods?|grill|kitchen|catering|bar\b|brew|tavern|deli|juice|ice cream|donut|taco|burger|diner|lounge|pub\b|winery|brewery|distiller|candy|chocolate|bistro|cantina|food truck|grocer)\b", "Food & Beverage"),
-    (r"\b(salon|spas?\b|barber|nails?|beauty|cosmetic|skincare|massage|wellness|clinic|medical|dental|dentist|health|pharmacy|therapy|therapist|care\b|caregiver|nursing)\b", "Health & Beauty"),
-    (r"\b(construction|builder|builders|contracting|contractor|remodel|roofing|plumbing|electric(al|ian)?\b|hvac|landscap|paint(ing)?\b|flooring|concrete|masonry|excavat|handyman|realty|real estate|properties|property|homes?\b|development)\b", "Construction & Real Estate"),
-    (r"\b(truck|trucking|transport|logistics|freight|shipping|delivery|courier|taxi|limo|travel|tours?\b|airline|automotive|auto repair|car wash|towing|moving)\b", "Transport & Logistics"),
-    (r"\b(insurance|financial|finance|capital|invest|holdings?\b|bank|credit|mortgage|accounting|bookkeeping|payroll)\b", "Finance & Insurance"),
-    (r"\b(school|academy|tutor|education|training|learning|media|studio|production|film|music|publish|photograph|creative|entertainment|marketing|advertis)\b", "Education & Media"),
-    (r"\b(sport|athletic|fitness|gym|yoga|recreation|games?\b|toys?\b|golf|dance)\b", "Sports & Entertainment"),
-    (r"\b(manufactur|industr|machine|metal|steel|plastic|chemical|packaging|print|mills?\b|foundry|works\b|fabricat)\b", "Manufacturing & Industrial"),
-    (r"\b(garden|nursery|lawn|pest|cleaning|janitorial|home improvement|interior|decor|furniture|kitchen & bath|appliances?)\b", "Home & Garden"),
-    (r"\b(retail|shop|store|outlet|trading|sales|merchandise|ecommerce|e-commerce|goods|wholesale|market)\b", "Retail & E-commerce"),
-    (r"\b(law|legal|attorney|lawyer|consult|marketing|advertis|agency|staffing|recruit|management|services|solutions|security|consulting)\b", "Professional Services"),
+    # Same rules and order as src/industry.js. Every part matches a whole word or a
+    # word stem (\w*), because the pattern is wrapped in \b(...)\b: a bare stem
+    # like "consult" would miss "consulting".
+    (r"\b(software|saas|technolog\w*|tech\b|apps?\b|digital\w*|cyber\w*|cloud\w*|websites?|web design\w*|web development|computer\w*|electronics?|analytics|robotic\w*|telecom\w*|wireless|communication\w*|automation|networks?|data\b)\b", "Technology & Software"),
+    (r"\b(cloth\w*|apparel|fashion\w*|boutiques?|wear\b|activewear|swimwear|underwear|kidswear|sportswear|outerwear|tailor\w*|shoes?|jewel\w*|accessor\w*|textile\w*|fabric\w*|garment\w*|embroider\w*|uniforms?|streetwear|t-shirts?)\b", "Apparel & Fashion"),
+    (r"\b(foundation\w*|non-?profits?|not-?for-?profit\w*|charit\w*|churches?|ministr\w*|ministry|parish\w*|temples?|synagogues?|mosques?|congregation\w*|diocese\w*|missions?\b|missionar\w*|society|societies|association\w*|league\w*|booster\w*|scholarship\w*|pta\b|community\w*|christian\w*|baptist\w*|catholic\w*|methodist\w*|lutheran\w*|presbyterian\w*|pentecostal\w*|evangelical\w*|jewish|islamic|buddhist\w*|faith\w*|gospel|tabernacle\w*|fellowship\w*|outreach|relief\b|civic\w*|volunteer\w*|veterans?\b|raffles?|fundrais\w*|friends of|chapters?\b)\b", "Nonprofit & Community"),
+    (r"\b(restaurants?|cafes?|caf\u00e9s?|coffee\w*|pizzas?|pizzerias?|baker\w*|bakery|bakeries|baking|bakes?|baked goods|foods?|foodservice|grills?|grilled|kitchens?|catering|caterers?|bars?\b|brews?\b|brewer\w*|brewing|taverns?\b|delis?\b|juices?|ice cream|donuts?|doughnuts?|tacos?|taquerias?|burgers?|diners?\b|lounges?|pubs?\b|winer\w*|wines?\b|distiller\w*|spirits?\b|liquor\w*|candy|chocolat\w*|confection\w*|bistros?|cantinas?|food trucks?|grocers?|grocery|groceries|markets?|supermarkets?|convenience|eater\w*|bbq|barbecue\w*|smokehouse|creamery|dairy|farms?\b|ranches?|ranching|cattle|livestock|horses?|orchard\w*|apiary|honey|beverag\w*|drinks?\b|smoothies?|sushi|noodles?|pho\b|hibachi|cuisine|seafood|meats?\b|butcher\w*|produce|chickens?|wings?\b|desserts?|sweets?\b|fudge|popcorn|snacks?|hospitality|hotels?|inn\b|inns\b|motels?|bed and breakfast|lodging|resorts?|teas?\b|buffet\w*|steakhouses?|trattorias?|ramen|dumplings?|teriyaki|shawarma|kebabs?|gyros?\b|curry|biryani|cupcakes?|gelato|frozen yogurt|patisserie|bagels?|sandwich\w*|boba|wok\b|pancakes?|waffles?|creams?\b|yogurt)\b", "Food & Beverage"),
+    (r"\b(salons?|spas?\b|barbers?|barbershops?|nails?\b|beaut\w*|cosmetic\w*|skincare|skin care|skin\b|massage\w*|wellness|clinics?|medical\w*|dental\w*|dentist\w*|dentistry|orthodont\w*|health\w*|healthcare|pharma\w*|pharmac\w*|therap\w*|counseling|counselling|psychiatr\w*|psycholog\w*|behavioral\w*|mental\b|rehab\w*|hospice|assisted living|senior living|senior care|home care|care\b|cares\b|caregiv\w*|nursing|nurses?|aesthetics?|lash\w*|brows?\b|hair\w*|tattoo\w*|acupunctur\w*|chiro\w*|nutrition\w*|vitamins?|supplements?|optical\w*|vision\w*|hearing\w*|physical therapy|midwif\w*|doulas?|mft\b|lmhc|lcsw|lmft|pediatric\w*|optometry|optometrist\w*|dermatolog\w*|med ?spa|medspa)\b", "Health & Beauty"),
+    (r"\b(construction\w*|builders?|build\w*|building\w*|contract(?:ing|ors?|ed)\b|contractor\w*|remodel\w*|renovat\w*|roofing|roofers?|roof\b|plumb\w*|electric(?:al|ian|ians)?\b|hvac|heating|cooling|air condition\w*|mechanical\w*|landscap\w*|paint(?:ing|ers?)?\b|flooring|concrete|masonry|excavat\w*|handyman|realty|real estate|propert(?:y|ies)|estates?\b|homes?\b|apartments?|residences?|housing|rentals?|renting|leasing|acres\b|lands?\b|develop\w*\b|carpentr\w*|carpentry|drywall|paving|fences?\b|fencing|siding|gutters?|maintenance|repairs?\b|repairing|install(?:ation|ers?|ing)?\b|demolition|pools?\b|irrigation|residential\w*|trees?\b|arborist\w*|restoration|inspections?\b)\b", "Construction & Real Estate"),
+    (r"\b(trucks?|trucking|transport\w*|logistics|freight\w*|shipping|deliver\w*|couriers?|taxis?|limos?\b|limousines?|chauffeur\w*|shuttles?|travel\w*|tours?\b|airlines?|aviation|flights?\b|marine\b|boats?\b|yachts?|charters?|automotive|autos?\b|motors?\b|dealerships?|tires?\b|collision|detail(?:ing|ers?)\b|car wash\w*|towing|movers?\b|moving\b|relocation\w*|hauling|haulers?|carting|dispatch\w*|distribution|warehous\w*|fulfillment|rides?\b|rideshare|parking|cargo\w*|mobility|fleets?\b|trans\b|garages?\b|express\b|self storage|mini storage)\b", "Transport & Logistics"),
+    (r"\b(insur\w*|financ\w*|financial\w*|capital\b|invest\w*|holdings?|holdco\w*|banks?\b|banking|credit\w*|mortgag\w*|accounting|accountants?|bookkeep\w*|payroll|tax(?:es|ation)?\b|tax services?|audit\w*|advis(?:ory|ors?|ers?|ing)\b|wealth\w*|assets?\b|equit(?:y|ies)|funds?\b|funding|trusts?\b|lending|lenders?|loans?\b|billing|debt collect\w*|collection agency|merchant\w*|payment\w*|fintech|crypto\w*|bitcoin|estate planning|ventures?\b)\b", "Finance & Insurance"),
+    (r"\b(schools?|academ(?:y|ies)|tutor\w*|educat\w*|training|learn\w*|child ?care|day ?care|montessori|preschool\w*|microschool\w*|colleges?|institutes?|universit\w*|media\b|studios?\b|production\w*|film\w*|music\w*|publish\w*|press\b|podcast\w*|radio\b|broadcast\w*|news\b|photograph\w*|creative\w*|arts?\b|galler(?:y|ies)|theat(?:er|re|ers?)\b|entertainment|cinemas?|movies?|imprints?|recording\w*|records\b)\b", "Education & Media"),
+    (r"\b(sports?\b|sporting|athletic\w*|fitness|gyms?\b|yoga\w*|recreation\w*|games?\b|toys?\b|golf\w*|danc\w*|clubs?\b|esports?|gaming|arcades?|bowling|skating|skate\w*|martial|karate|boxing|climbing|playground\w*|karaoke|night ?clubs?|casinos?|racing|motorsports?\b|adventures?|archery|billiards)\b", "Sports & Entertainment"),
+    (r"\b(manufactur\w*|industr\w*|mfg|machin\w*|metals?\b|steel\w*|aluminum|plastic\w*|chemical\w*|packaging|print(?:ing|ers?|s)?\b|labels?\b|mills?\b|foundr(?:y|ies)|works\b|fabricat\w*|weld\w*|machining|tools?\b|tooling|assembly|bottl\w*|roast\w*|woodwork\w*|cabinet\w*|upholst\w*|energy\b|solar\w*|utilit(?:y|ies)|oils?\b|gas\b|mining|quarr(?:y|ies)|lumber\w*|sawmill\w*|signage|signs?\b|glass\w*|precast)\b", "Manufacturing & Industrial"),
+    (r"\b(gardens?|gardening|nurser(?:y|ies)|lawn\w*|pest\w*|clean\w*|maid\w*|housekeep\w*|janitor\w*|home improvement|interior\w*|decor\w*|furniture|appliances?|carpet\w*|blinds|shades|lighting|(?:home|closet|office|professional|business) organiz\w*|organizing|organizers?\b|junk|removals?\b|preservation)\b", "Home & Garden"),
+    (r"\b(retail\w*|shops?\b|stores?\b|outlets?\b|marts?\b|trad(?:e|ing)\b|commerce|wholesale\w*|suppl(?:y|ies)\b|merchandise|goods\b|gifts?\b|variety\b|emporium|mercantile|collectibles?|antiques?|thrift\w*|consign\w*|dispensar(?:y|ies)|cannabis|vapes?|vaping|smoke\b|tobacco\w*|e-?commerce|online\b|auction\w*|pawn\w*|peddlers?|pets?\b|sales\b|resale|comics?|books?\b|imports?\b|exports?\b|exim\b|impex\b)\b", "Retail & E-commerce"),
+    (r"\b(laws?\b|lawyers?|law firms?|law offices?|law group|legal\w*|attorney\w*|consult\w*|marketing|advertis\w*|agenc(?:y|ies)|staffing|recruit\w*|management|services?|solutions?|security|notar\w*|translat\w*|interpret\w*|investigat\w*|detective\w*|patrol\w*|guards?\b|design\w*|coach\w*|events?\b|planning|partners?\b|associates?\b|strateg\w*|collective|engineering|research\w*|locksmith\w*)\b", "Professional Services"),
 ]
 KEYWORD_RES = [(re.compile(pattern), industry) for pattern, industry in KEYWORDS]
+
+# A business named like a street address ("118 Battery Ave LLC") usually holds property.
+ADDRESS_NAME = re.compile(
+    r"^\d+[a-z]?\s+.*\b(st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|pl|place|ct|court|ter|terrace|hwy|highway|pkwy|parkway|cir|circle|loop|trail|trl|sq|square)\b[\s,.]*(llc|inc|ltd|corp|limited liability company)?\.?$",
+    re.IGNORECASE,
+)
+# Entity types that say the company is a nonprofit.
+NONPROFIT_ENTITY = re.compile(r"non-?profit|not-?for-?profit|charit|religious", re.IGNORECASE)
+# Texas alcohol license rows carry a short code (BG, MB, P, ...) in basis, not a name keyword.
+TX_ALCOHOL_CODE = re.compile(r"^[A-Z]{1,2}$")
 
 # Public open-data sources. All are free and need no login.
 # date: field with the registration / license / permit date
@@ -335,13 +350,35 @@ def clean_phone(value: str) -> str:
 
 
 def classify_industry(naics: str, text: str) -> str:
+    """Industry from NAICS code, then name / license words (same order as leadIndustry)."""
     digits = re.sub(r"\D", "", str(naics or ""))
+    if digits.startswith("813"):
+        return "Nonprofit & Community"
     if len(digits) >= 2 and digits[:2] in NAICS_INDUSTRY:
         return NAICS_INDUSTRY[digits[:2]]
     lowered = (text or "").lower()
     for pattern, industry in KEYWORD_RES:
         if pattern.search(lowered):
             return industry
+    return "Other"
+
+
+def industry_for(source: dict, serial: str, name: str, owner: str, entity: str, basis: str, details: str, naics: str) -> str:
+    digits = re.sub(r"\D", "", str(naics or ""))
+    if digits.startswith("813"):
+        return "Nonprofit & Community"
+    if len(digits) >= 2 and digits[:2] in NAICS_INDUSTRY:
+        return NAICS_INDUSTRY[digits[:2]]
+    if NONPROFIT_ENTITY.search(entity or ""):
+        return "Nonprofit & Community"
+    # Texas alcohol licenses: the code is a direct signal, so it wins over owner-name words.
+    if source["id"] == "tabc" and TX_ALCOHOL_CODE.match(basis or ""):
+        return "Food & Beverage"
+    from_text = classify_industry("", " ".join([name, owner, details, basis]))
+    if from_text != "Other":
+        return from_text
+    if ADDRESS_NAME.match((name or "").strip()):
+        return "Construction & Real Estate"
     return "Other"
 
 
@@ -372,7 +409,7 @@ def build_lead(source: dict, row: dict) -> dict | None:
     digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:8].upper()
     serial = f"REG-{source['code']}-{digest}"
 
-    industry = classify_industry(naics, " ".join([name, details, basis]))
+    industry = industry_for(source, serial, name, owner, entity, basis, details, naics)
     return {
         "serial": serial,
         "source": "REGISTRY",

@@ -77,7 +77,7 @@ export function normalizeLead(lead) {
   }
   const emails = Array.isArray(lead.emails) && lead.emails.length ? lead.emails : [lead.email].filter(Boolean);
   const phones = Array.isArray(lead.phones) ? lead.phones : lead.phone ? [lead.phone] : [];
-  return {
+  const normalized = {
     ...lead,
     source,
     categories,
@@ -89,6 +89,8 @@ export function normalizeLead(lead) {
     phone: lead.phone || phones[0] || '',
     sourceUrl: lead.sourceUrl || lead.tsdrUrl || '',
   };
+  normalized.industry = leadIndustry(normalized);
+  return normalized;
 }
 
 function emailOf(lead) {
