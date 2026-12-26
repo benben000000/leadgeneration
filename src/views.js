@@ -178,6 +178,33 @@ export function groupBadges(lead, view) {
   return parts.join(' ');
 }
 
+/** Default view hides leads with no contact: "With email or phone". */
+export function contactSelect(selected = 'any') {
+  const opt = (value, label) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
+  return `<select id="lead-contact" class="catfilter" aria-label="Filter by contact">
+      ${opt('any', 'With email or phone')}
+      ${opt('email', 'With email')}
+      ${opt('phone', 'With phone')}
+      ${opt('all', 'All leads (incl. no contact)')}
+    </select>`;
+}
+
+function hasEmail(lead) {
+  if (String(lead?.email || '').trim()) return true;
+  return Array.isArray(lead?.emails) && lead.emails.some((email) => String(email || '').trim());
+}
+
+function hasPhone(lead) {
+  return leadPhones(lead).length > 0;
+}
+
+function contactMatch(lead, contact) {
+  if (contact === 'email') return hasEmail(lead);
+  if (contact === 'phone') return hasPhone(lead);
+  if (contact === 'any') return hasEmail(lead) || hasPhone(lead);
+  return true;
+}
+
 export function viewSelect(selected = '') {
   const opt = (value, label) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
   return `<select id="lead-view" class="catfilter" aria-label="Group rows">
@@ -480,6 +507,7 @@ export function parseLeadQuery(query = {}) {
     cat: String(one(query.cat) || ''),
     ind: String(one(query.ind) || ''),
     view: String(one(query.view) || ''),
+    contact: ['any', 'email', 'phone', 'all'].includes(String(one(query.contact) || '')) ? String(one(query.contact)) : 'any',
   };
 }
 
@@ -513,14 +541,17 @@ export function selectLeadRows({ leads, user = null, demo = false, query = {} })
   const premium = demo || user?.plan === 'premium';
   const limit = config.freeLeadLimit;
   const { q, cat, ind, view: mode } = query;
+  const contact = query.contact || 'any';
   const term = q.toLowerCase();
   const unlocked = premium ? leads : leads.slice(0, limit);
   const view = groupView(unlocked);
   const firstSet = mode === 'company' ? view.firstCompany : mode === 'email' ? view.firstEmail : null;
-  const filterActive = Boolean(term || cat || ind || mode);
+  const contactActive = contact === 'email' || contact === 'phone';
+  const filterActive = Boolean(term || cat || ind || mode || contactActive);
 
   const rows = [];
   unlocked.forEach((lead, index) => {
+    if (!contactMatch(lead, contact)) return;
     if (term && !leadSearchText(lead).includes(term)) return;
     if (cat && !leadCategories(lead).includes(cat)) return;
     if (ind && leadIndustry(lead) !== ind) return;
@@ -528,7 +559,10 @@ export function selectLeadRows({ leads, user = null, demo = false, query = {} })
     rows.push({ lead, index });
   });
   if (!premium && !filterActive) {
-    for (let index = limit; index < leads.length; index += 1) rows.push({ lead: leads[index], index });
+    // Locked rows hide contact details, but the default view still skips leads with no contact.
+    for (let index = limit; index < leads.length; index += 1) {
+      if (contactMatch(leads[index], contact)) rows.push({ lead: leads[index], index });
+    }
   }
 
   const companyWord = `${view.companyCount} compan${view.companyCount === 1 ? 'y' : 'ies'}`;
@@ -537,6 +571,7 @@ export function selectLeadRows({ leads, user = null, demo = false, query = {} })
   if (mode === 'company') countText = `${rows.length} compan${rows.length === 1 ? 'y' : 'ies'}`;
   else if (mode === 'email') countText = `${rows.length} email${rows.length === 1 ? '' : 's'}`;
   else if (filterActive) countText = `${rows.length} matching lead${rows.length === 1 ? '' : 's'}`;
+  else if (contact !== 'all') countText = `${rows.length} lead${rows.length === 1 ? '' : 's'} with contact`;
   else countText = totalText;
 
   return { rows, view, countText, totalText, premium };
@@ -645,6 +680,7 @@ export function leadsPage({ user, leads, meta, query = {} }) {
     <p class="muted"><span data-result-count>${esc(first.countText)}</span> · new filings · updated ${esc(fmtWhen(meta.lastScrapeAt))}</p>
   </div>
   <div class="row">
+    ${leads.length ? contactSelect(q.contact) : ''}
     ${leads.length ? viewSelect(q.view) : ''}
     ${leads.length ? industrySelect(optionLeads, q.ind) : ''}
     ${leads.length ? categorySelect(optionLeads, q.cat) : ''}

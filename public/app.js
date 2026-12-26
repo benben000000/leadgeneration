@@ -362,10 +362,12 @@
     const cat = $('#lead-category');
     const ind = $('#lead-industry');
     const view = $('#lead-view');
+    const contact = $('#lead-contact');
     if (search?.value.trim()) params.set('q', search.value.trim());
     if (cat?.value) params.set('cat', cat.value);
     if (ind?.value) params.set('ind', ind.value);
     if (view?.value) params.set('view', view.value);
+    if (contact?.value && contact.value !== 'any') params.set('contact', contact.value);
     return params;
   }
 
@@ -597,7 +599,7 @@
   });
 
   document.addEventListener('change', (e) => {
-    if (!e.target.closest('#lead-category, #lead-view, #lead-industry')) return;
+    if (!e.target.closest('#lead-category, #lead-view, #lead-industry, #lead-contact')) return;
     loadLeadRows({ append: false });
   });
 

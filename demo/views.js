@@ -3,6 +3,7 @@ import { leadPhones } from '../src/leads.js';
 import { INDUSTRIES, leadIndustry } from '../src/industry.js';
 import {
   categorySelect,
+  contactSelect,
   esc,
   fmtWhen,
   groupView,
@@ -61,6 +62,7 @@ function pageBody(leads, meta, query) {
 <div class="pagehead">
   <p class="muted" style="margin:0"><span data-result-count>${esc(first.countText)}</span> · every lead unlocked in this demo</p>
   <div class="row">
+    ${leads.length ? contactSelect(q.contact) : ''}
     ${leads.length ? viewSelect(q.view) : ''}
     ${leads.length ? industrySelect(leads, q.ind) : ''}
     ${leads.length ? categorySelect(leads, q.cat) : ''}
