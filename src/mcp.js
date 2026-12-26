@@ -24,7 +24,11 @@ function serviceConfig(service) {
   throw new Error(`Unknown MCP service: ${service}`);
 }
 
-async function withMcp(service, fn) {
+/**
+ * One MCP connection (session) per sync run. Opening a session costs a
+ * round trip, so bulk pushes reuse it for every call.
+ */
+export async function openMcpSession(service) {
   const conf = serviceConfig(service);
   if (!conf.token) {
     throw new Error(`${conf.name} MCP is not connected. Add ${conf.tokenEnv} to .env and restart.`);
@@ -33,16 +37,57 @@ async function withMcp(service, fn) {
   const transport = new StreamableHTTPClientTransport(new URL(conf.url), {
     requestInit: { headers: { Authorization: `Bearer ${conf.token}` } },
   });
+  await client.connect(transport);
+  return {
+    async call(name, args) {
+      const result = await client.callTool({ name, arguments: args });
+      if (result?.isError) throw mcpError(result, name);
+      return result;
+    },
+    async listTools() {
+      return (await client.listTools()).tools || [];
+    },
+    async close() {
+      try {
+        await client.close();
+      } catch {
+        /* ignore close errors */
+      }
+    },
+  };
+}
+
+async function withMcp(service, fn) {
+  const session = await openMcpSession(service);
   try {
-    await client.connect(transport);
-    return await fn(client);
+    return await fn(session);
   } finally {
-    try {
-      await client.close();
-    } catch {
-      /* ignore close errors */
-    }
+    await session.close();
   }
+}
+
+function mcpError(result, name) {
+  const text = toolText(result) || `${name} failed`;
+  return new Error(text.length > 400 ? `${text.slice(0, 400)}…` : text);
+}
+
+export function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Errors worth retrying: network hiccups, timeouts, HTTP 429 and 5xx from the remote API. */
+export function isRetryableMcpError(err) {
+  const msg = String(err?.message || err || '');
+  return /\b429\b|rate.?limit|too many requests|timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|network|temporar|unavailable|overloaded|try again|capacity|\b50[0234]\b/i.test(
+    msg,
+  );
+}
+
+/** Wait before the next attempt: 30s for HTTP 429 (Airtable asks for it), otherwise 1.5s, 6s, 24s. */
+export function retryDelayMs(attempt, err, max = 30000) {
+  const msg = String(err?.message || '');
+  if (/\b429\b|rate.?limit|too many requests/i.test(msg)) return Math.min(max, 30000);
+  return Math.min(max, 1500 * 4 ** attempt);
 }
 
 function toolText(result) {
@@ -85,15 +130,11 @@ export function deepFind(value, tester, depth = 0) {
 /* ------------------------------- Airtable ------------------------------ */
 
 async function callAirtable(name, args) {
-  return withMcp('airtable', async (client) => {
-    const result = await client.callTool({ name, arguments: args });
-    if (result?.isError) throw new Error(toolText(result) || `${name} failed`);
-    return result;
-  });
+  return withMcp('airtable', (session) => session.call(name, args));
 }
 
 export async function listAirtableTools() {
-  return withMcp('airtable', async (client) => (await client.listTools()).tools || []);
+  return withMcp('airtable', (session) => session.listTools());
 }
 
 export async function listWorkspaces() {
@@ -172,13 +213,13 @@ export function airtableFields(lead) {
   };
 }
 
-async function resolveTable() {
+async function resolveTable(session) {
   const baseId = config.airtable.baseId;
   if (!baseId) {
     throw new Error('AIRTABLE_BASE_ID is missing. Run: npm run airtable:setup');
   }
   // The MCP write tool wants field IDs (fld…), so always read the table schema.
-  const schema = await listTables(baseId);
+  const schema = parseMcpJson(await session.call('list_tables_for_base', { baseId }));
   const tables = extractTables(schema);
   let table;
   if (config.airtable.tableId) {
@@ -212,33 +253,76 @@ function buildRecord(lead, fieldIds) {
   return { fields };
 }
 
-export async function pushLeadsToAirtable(leads) {
+/**
+ * Push leads in batches of 10 (Airtable's limit per create call), with a short
+ * pause between calls to stay under 5 requests/second. A failed batch is
+ * retried with backoff; when it still fails the function stops and throws an
+ * error that carries `pushed` and `pushedSerials` (what actually got in), so
+ * the caller can mark only those and the next run resumes from the rest.
+ */
+export async function pushLeadsToAirtable(leads, options = {}) {
+  const opts = {
+    batchSize: config.sync.airtable.batchSize,
+    pauseMs: config.sync.airtable.pauseMs,
+    retries: config.sync.airtable.retries,
+    onPushed: null,
+    ...options,
+  };
   if (!config.airtable.pat) {
     throw new Error('Airtable MCP is not connected. Add AIRTABLE_PAT to .env and restart.');
   }
-  const { baseId, tableId, fieldIds } = await resolveTable();
+  const session = await openMcpSession('airtable');
   let pushed = 0;
-  for (let i = 0; i < leads.length; i += 10) {
-    const chunk = leads.slice(i, i + 10);
-    const records = chunk.map((lead) => buildRecord(lead, fieldIds));
-    await callAirtable('create_records_for_table', { baseId, tableId, records });
-    pushed += chunk.length;
+  const pushedSerials = [];
+  let baseId = config.airtable.baseId;
+  let tableId = config.airtable.tableId;
+  try {
+    const table = await resolveTable(session);
+    ({ baseId, tableId } = table);
+    for (let i = 0; i < leads.length; i += opts.batchSize) {
+      const chunk = leads.slice(i, i + opts.batchSize);
+      const records = chunk.map((lead) => buildRecord(lead, table.fieldIds));
+      let lastError = null;
+      for (let attempt = 0; attempt <= opts.retries; attempt += 1) {
+        try {
+          await session.call('create_records_for_table', { baseId, tableId, records });
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          if (attempt >= opts.retries || !isRetryableMcpError(err)) break;
+          await sleep(retryDelayMs(attempt, err));
+        }
+      }
+      if (lastError) {
+        const error = new Error(
+          `stopped after ${pushed} lead${pushed === 1 ? '' : 's'}: ${lastError.message}`,
+        );
+        error.pushed = pushed;
+        error.pushedSerials = pushedSerials;
+        error.cause = lastError;
+        throw error;
+      }
+      pushed += chunk.length;
+      const serials = chunk.map((lead) => String(lead.serial));
+      pushedSerials.push(...serials);
+      if (opts.onPushed) await opts.onPushed(serials);
+      if (i + opts.batchSize < leads.length && opts.pauseMs > 0) await sleep(opts.pauseMs);
+    }
+  } finally {
+    await session.close();
   }
-  return { pushed, baseId, tableId };
+  return { pushed, pushedSerials, baseId, tableId };
 }
 
 /* -------------------------------- Zapier ------------------------------- */
 
 export async function listZapierTools() {
-  return withMcp('zapier', async (client) => (await client.listTools()).tools || []);
+  return withMcp('zapier', (session) => session.listTools());
 }
 
 async function callZapierTool(name, args) {
-  return withMcp('zapier', async (client) => {
-    const result = await client.callTool({ name, arguments: args });
-    if (result?.isError) throw new Error(toolText(result) || `${name} failed`);
-    return result;
-  });
+  return withMcp('zapier', (session) => session.call(name, args));
 }
 
 export function leadSummary(lead) {
@@ -390,17 +474,18 @@ function zapierTemplateArgs(lead) {
   return fillTemplate(template, leadFields(lead));
 }
 
-export async function pushLeadToZapier(lead, tools = null) {
+export async function pushLeadToZapier(lead, tools = null, session = null) {
   if (!config.zapier.token) {
     throw new Error('Zapier MCP is not connected. Add ZAPIER_MCP_TOKEN to .env and restart.');
   }
+  const call = session ? (name, args) => session.call(name, args) : callZapierTool;
   const templateArgs = zapierTemplateArgs(lead);
 
   if (isZapierActionMode()) {
     if (!templateArgs) {
       throw new Error('ZAPIER_TOOL_ARGS (JSON template) is required when ZAPIER_APP and ZAPIER_ACTION are set.');
     }
-    const result = await callZapierTool('execute_zapier_write_action', {
+    const result = await call('execute_zapier_write_action', {
       selected_api: config.zapier.app,
       action: config.zapier.action,
       ...(config.zapier.toolName ? { tool_name: config.zapier.toolName } : {}),
@@ -430,8 +515,85 @@ export async function pushLeadToZapier(lead, tools = null) {
     );
   }
   const args = templateArgs || heuristicArgs(tool, lead);
-  const result = await callZapierTool(tool.name, args);
+  const result = await call(tool.name, args);
   return { tool: tool.name, args, result: parseMcpJson(result) };
+}
+
+/**
+ * Push leads one by one over one MCP session with a pause between calls.
+ * Retryable errors (network, timeout, 429, 5xx) are retried with backoff;
+ * a non-retryable error (for example an account limit) stops the run at once,
+ * and 3 leads failing in a row also stops it. Returns what was sent so the
+ * caller can mark only those as pushed; the next run resumes from the rest.
+ */
+export async function pushLeadsToZapier(leads, options = {}) {
+  const opts = {
+    tools: null,
+    pauseMs: config.sync.zapier.pauseMs,
+    retries: config.sync.zapier.retries,
+    maxConsecutiveFailures: config.sync.zapier.maxConsecutiveFailures,
+    markEvery: config.sync.zapier.markEvery,
+    onPushed: null,
+    ...options,
+  };
+  if (!config.zapier.token) {
+    throw new Error('Zapier MCP is not connected. Add ZAPIER_MCP_TOKEN to .env and restart.');
+  }
+  if (isZapierActionMode() && !config.zapier.argsTemplate) {
+    throw new Error('ZAPIER_TOOL_ARGS (JSON template) is required when ZAPIER_APP and ZAPIER_ACTION are set.');
+  }
+  const session = await openMcpSession('zapier');
+  const tools = isZapierActionMode() ? null : opts.tools || (await session.listTools());
+  const sent = [];
+  const errors = [];
+  const pendingMark = [];
+  let consecutiveFailures = 0;
+  let stopped = null;
+  const flush = () => {
+    if (opts.onPushed && pendingMark.length) opts.onPushed(pendingMark.splice(0));
+  };
+  try {
+    for (let i = 0; i < leads.length; i += 1) {
+      const lead = leads[i];
+      let lastError = null;
+      for (let attempt = 0; attempt <= opts.retries; attempt += 1) {
+        try {
+          await pushLeadToZapier(lead, tools, session);
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          if (attempt >= opts.retries || !isRetryableMcpError(err)) break;
+          await sleep(retryDelayMs(attempt, err));
+        }
+      }
+      if (lastError) {
+        errors.push(`${lead.serial}: ${lastError.message}`);
+        consecutiveFailures += 1;
+        if (!isRetryableMcpError(lastError) || consecutiveFailures >= opts.maxConsecutiveFailures) {
+          stopped = lastError.message;
+          break;
+        }
+      } else {
+        consecutiveFailures = 0;
+        sent.push(String(lead.serial));
+        pendingMark.push(String(lead.serial));
+        if (pendingMark.length >= opts.markEvery) flush();
+      }
+      if (i + 1 < leads.length && opts.pauseMs > 0) await sleep(opts.pauseMs);
+    }
+  } finally {
+    flush();
+    await session.close();
+  }
+  return {
+    pushed: sent.length,
+    pushedSerials: sent,
+    failed: errors.length,
+    errors,
+    stopped,
+    remaining: leads.length - sent.length,
+  };
 }
 
 /* ------------------------------- status -------------------------------- */

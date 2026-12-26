@@ -44,6 +44,12 @@ export function upsertEnv(file, updates) {
   fs.writeFileSync(file, out.join('\n').replace(/\n+$/, '') + '\n');
 }
 
+function envNumber(value, fallback) {
+  if (value === undefined || value === '') return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
 function parseClock(value, fallback = '23:15') {
   const text = String(value || '').trim();
   const match = /^(\d{1,2}):(\d{2})$/.exec(text) || /^(\d{1,2}):(\d{2})$/.exec(fallback);
@@ -115,5 +121,22 @@ export const config = {
     action: env.ZAPIER_ACTION || '',
     toolName: env.ZAPIER_TOOL_NAME || '',
     argsTemplate: env.ZAPIER_TOOL_ARGS || '',
+  },
+  sync: {
+    // Cap = max leads pushed to a target per sync run (0 = no cap). The rest
+    // stays unpushed and the next sync resumes where this one stopped.
+    airtable: {
+      limit: Math.max(0, envNumber(env.AIRTABLE_SYNC_LIMIT, 1000)),
+      batchSize: 10, // Airtable accepts at most 10 records per create call
+      pauseMs: Math.max(0, envNumber(env.AIRTABLE_SYNC_PAUSE_MS, 350)), // stays under 5 requests/second
+      retries: Math.max(0, envNumber(env.SYNC_RETRIES, 3)),
+    },
+    zapier: {
+      limit: Math.max(0, envNumber(env.ZAPIER_SYNC_LIMIT, 300)),
+      pauseMs: Math.max(0, envNumber(env.ZAPIER_SYNC_PAUSE_MS, 400)),
+      retries: Math.max(0, envNumber(env.SYNC_RETRIES, 3)),
+      maxConsecutiveFailures: 3,
+      markEvery: 10,
+    },
   },
 };
