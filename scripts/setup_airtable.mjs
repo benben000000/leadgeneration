@@ -7,7 +7,9 @@
  *   npm run airtable:setup -- --workspace wspXXXX
  *
  * Requires AIRTABLE_PAT in .env with scopes:
- *   data.records:read, data.records:write, schema.bases:read, schema.bases:write
+ *   data.records:read, data.records:write, schema.bases:read, schema.bases:write,
+ *   workspacesAndBases:read
+ * and the workspace (or all workspaces) added under the token's Access list.
  */
 import { config, upsertEnv } from '../src/config.js';
 import {
@@ -29,8 +31,8 @@ const FIELDS = [
   { name: 'Mark', type: 'singleLineText' },
   { name: 'Owner', type: 'singleLineText' },
   { name: 'Email', type: 'email' },
-  { name: 'Filing Date', type: 'date' },
-  { name: 'Filed ITU', type: 'checkbox' },
+  { name: 'Filing Date', type: 'date', options: { dateFormat: { name: 'iso', format: 'YYYY-MM-DD' } } },
+  { name: 'Filed ITU', type: 'checkbox', options: { icon: 'check', color: 'greenBright' } },
   { name: 'Basis', type: 'singleLineText' },
   { name: 'Class', type: 'singleLineText' },
   { name: 'Category', type: 'singleLineText' },
@@ -91,7 +93,7 @@ function fail(message) {
 if (!config.airtable.pat) {
   fail(
     'AIRTABLE_PAT is not set. Open this page, create a token, and paste it into .env:\n' +
-      'https://airtable.com/create/tokens/new?scopes=data.records:read,data.records:write,schema.bases:read,schema.bases:write&name=Leadscout',
+      'https://airtable.com/create/tokens/new?scopes=data.records:read,data.records:write,schema.bases:read,schema.bases:write,workspacesAndBases:read&name=Leadscout',
   );
 }
 
@@ -101,11 +103,18 @@ console.log(`  server: ${config.airtable.mcpUrl}`);
 /* 1. Workspace */
 let workspaceId = arg('workspace');
 if (!workspaceId) {
-  const workspaces = await listWorkspaces();
-  const list = collectObjectsWithId(workspaces, 'wsp');
-  if (list.length) {
-    workspaceId = list[0].id;
-    console.log(`  workspace: ${list.map((w) => `${w.name || '?'} (${w.id})`).join(', ')}`);
+  try {
+    const workspaces = await listWorkspaces();
+    const list = collectObjectsWithId(workspaces, 'wsp');
+    if (list.length) {
+      workspaceId = list[0].id;
+      console.log(`  workspace: ${list.map((w) => `${w.name || '?'} (${w.id})`).join(', ')}`);
+    }
+  } catch (err) {
+    console.error(`\nERROR: Could not list Airtable workspaces: ${err.message}`);
+    console.error('Open https://airtable.com/create/tokens, edit your Leadscout token, add the');
+    console.error('workspacesAndBases:read scope and your workspace under Access, then run this again.');
+    process.exit(1);
   }
 }
 if (!workspaceId) fail('No Airtable workspace found for this token. Give the token access to at least one workspace.');

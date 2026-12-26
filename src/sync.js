@@ -2,6 +2,7 @@ import { config } from './config.js';
 import { loadLeads, markPushed } from './store.js';
 import {
   integrationStatus,
+  isZapierActionMode,
   listZapierTools,
   pushLeadToZapier,
   pushLeadsToAirtable,
@@ -37,7 +38,7 @@ export async function syncToAirtable({ serial } = {}) {
 
 export async function syncToZapier({ serial } = {}) {
   const status = integrationStatus().zapier;
-  if (!status.configured) throw new Error(status.detail);
+  if (!status.ready) throw new Error(status.detail);
 
   const all = loadLeads();
   const targets = serial
@@ -55,7 +56,7 @@ export async function syncToZapier({ serial } = {}) {
     };
   }
 
-  const tools = await listZapierTools();
+  const tools = isZapierActionMode() ? null : await listZapierTools();
   const sent = [];
   const errors = [];
   for (const lead of targets) {
@@ -99,10 +100,10 @@ export async function autoSync(serials) {
     }
   }
 
-  if (status.zapier.configured) {
+  if (status.zapier.ready) {
     try {
       const fresh = leads.filter((lead) => !(lead.pushed && lead.pushed.zapier));
-      const tools = await listZapierTools();
+      const tools = isZapierActionMode() ? null : await listZapierTools();
       const sent = [];
       const errors = [];
       for (const lead of fresh) {

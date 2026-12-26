@@ -86,6 +86,9 @@ export const config = {
   zapier: {
     mcpUrl: env.ZAPIER_MCP_URL || 'https://mcp.zapier.com/api/v1/connect',
     token: env.ZAPIER_MCP_TOKEN || '',
+    // Generic Zapier MCP mode: leads go through execute_zapier_write_action.
+    app: env.ZAPIER_APP || '',
+    action: env.ZAPIER_ACTION || '',
     toolName: env.ZAPIER_TOOL_NAME || '',
     argsTemplate: env.ZAPIER_TOOL_ARGS || '',
   },

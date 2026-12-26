@@ -30,7 +30,8 @@ async function checkAirtable() {
   console.log(`\nAirtable MCP (${config.airtable.mcpUrl})`);
   console.log(`  ${status.detail}`);
   if (!config.airtable.pat) {
-    console.log('  Setup: open https://airtable.com/create/tokens/new?scopes=data.records:read,data.records:write,schema.bases:read,schema.bases:write&name=Leadscout');
+    console.log('  Setup: open https://airtable.com/create/tokens/new?scopes=data.records:read,data.records:write,schema.bases:read,schema.bases:write,workspacesAndBases:read&name=Leadscout');
+    console.log('  Add your workspace under Access, then put AIRTABLE_PAT in .env and run: npm run airtable:setup');
     console.log('  Then put AIRTABLE_PAT in .env and run: npm run airtable:setup');
     return;
   }
@@ -56,6 +57,12 @@ async function checkZapier() {
   }
   try {
     const tools = await listZapierTools();
+    if (config.zapier.app && config.zapier.action) {
+      console.log(`  Connected. ${tools.length} tools on this server.`);
+      console.log(`  Send mode: execute_zapier_write_action → ${config.zapier.app} / ${config.zapier.action}${config.zapier.toolName ? ` (${config.zapier.toolName})` : ''}`);
+      console.log(`  ZAPIER_TOOL_ARGS: ${config.zapier.argsTemplate ? 'set' : 'MISSING'}`);
+      return;
+    }
     console.log(`  Connected. ${tools.length} tool(s) on this server:`);
     if (!tools.length) console.log('  (none — add action tools to your Zapier MCP server at https://mcp.zapier.com)');
     for (const tool of tools) {

@@ -86,12 +86,13 @@ New leads are merged into `data/leads.json` (deduplicated by serial) and pushed 
 ## Airtable MCP
 
 - Server: `https://mcp.airtable.com/mcp` (free on all plans, including Free)
-- Auth for this app: Personal Access Token with scopes `data.records:read`, `data.records:write`, `schema.bases:read`, `schema.bases:write`
+- Auth for this app: Personal Access Token with scopes `data.records:read`, `data.records:write`, `schema.bases:read`, `schema.bases:write`, `workspacesAndBases:read`
+- The token also needs your workspace (or all workspaces) under **Access**, because `create_base` needs a workspace id.
 
 Setup:
 
-1. Create a token: <https://airtable.com/create/tokens/new?scopes=data.records:read,data.records:write,schema.bases:read,schema.bases:write&name=Leadscout>
-2. Put it in `.env` as `AIRTABLE_PAT=...`
+1. Create a token: <https://airtable.com/create/tokens/new?scopes=data.records:read,data.records:write,schema.bases:read,schema.bases:write,workspacesAndBases:read&name=Leadscout> and add your workspace under Access.
+2. Put it in `.env` as `AIRTABLE_PAT=...` (the `AIRTABLE_*` demo values in `.env.example` are placeholders; a real token looks like `pat...`).
 3. Run `npm run airtable:setup` — it creates the **Lead Generation** base with a **Leads** table and saves `AIRTABLE_BASE_ID` / `AIRTABLE_TABLE_ID` to `.env`.
 4. Check: `npm run mcp:check -- airtable`
 5. Restart the app.
@@ -100,17 +101,27 @@ Setup:
 
 ## Zapier MCP
 
-- Server: `https://mcp.zapier.com/api/v1/connect` (Zapier Free plan includes MCP; tool calls are free for a limited time)
-- Auth for this app: connection token
+- Server: `https://mcp.zapier.com/api/v1/connect` (Zapier Free plan includes MCP)
+- Auth for this app: connection token from <https://mcp.zapier.com> (AI client: **Other**)
+- Destination used here: **Zapier Tables** (`Leadscout Leads` table) — it needs no extra account login.
+
+How it works: the Zapier MCP server exposes the generic write tool `execute_zapier_write_action {selected_api, action, tool_name, params}`. The app calls it once per new lead with `ZAPIER_APP=TableCLIAPI`, `ZAPIER_ACTION=create_record`, `ZAPIER_TOOL_NAME=zapier_tables_create_record` and a JSON `ZAPIER_TOOL_ARGS` template that maps the lead fields to the table columns:
+
+```
+ZAPIER_TOOL_ARGS={"table_id":"<table id>","new__data__f1":"{{serial}}","new__data__f2":"{{mark}}",...}
+```
+
+Placeholders: `{{serial}}` `{{mark}}` `{{owner}}` `{{email}}` `{{filingDate}}` `{{itu}}` `{{basis}}` `{{classes}}` `{{category}}` `{{status}}` `{{goodsServices}}` `{{tsdrUrl}}` `{{summary}}`.
 
 Setup:
 
-1. Open <https://mcp.zapier.com>, create a server, choose **Other** as the AI client.
-2. Add the action tool(s) you want, for example **Google Sheets → Create Spreadsheet Row** or **Webhooks by Zapier → POST**.
-3. Generate the connection token and put it in `.env` as `ZAPIER_MCP_TOKEN=...`.
-4. Run `npm run mcp:check -- zapier` to list tool names.
-5. Set `ZAPIER_TOOL_NAME=...` in `.env`. Args are mapped from the tool schema automatically (email, mark, owner, filing date, basis, class, status, TSDR link, …). For an exact shape, set `ZAPIER_TOOL_ARGS`, e.g. `{"email":"{{email}}","name":"{{mark}}","note":"{{summary}}"}`.
-6. Restart the app.
+1. Open <https://mcp.zapier.com>, create a server, choose **Other** as the AI client, generate the connection token and put it in `.env` as `ZAPIER_MCP_TOKEN=...`.
+2. Make the Zapier Tables actions available to the token (once): the app only needs `TableCLIAPI` / `create_record`. With the token saved, this is done through the MCP tool `enable_zapier_action {selected_api: "TableCLIAPI", action: "*"}`.
+3. Create the table and its columns (once). `npm run mcp:check -- zapier` should show the send mode.
+4. Fill `ZAPIER_APP`, `ZAPIER_ACTION`, `ZAPIER_TOOL_NAME` and `ZAPIER_TOOL_ARGS` in `.env`.
+5. Restart the app. Send leads from **Leads → Send to Zapier** (Premium) or during a refresh.
+
+To send to a different Zapier app (Google Sheets, Webhooks by Zapier, …), enable that app's actions on your Zapier MCP server and set `ZAPIER_APP` (`selected_api`), `ZAPIER_ACTION`, `ZAPIER_TOOL_NAME` and `ZAPIER_TOOL_ARGS` to match it. If you leave `ZAPIER_APP` and `ZAPIER_ACTION` empty, the app instead calls the single tool named `ZAPIER_TOOL_NAME` directly (args are mapped from its tool schema, or from `ZAPIER_TOOL_ARGS`).
 
 `.mcp.json` also lists both servers for MCP-capable editors and agents.
 

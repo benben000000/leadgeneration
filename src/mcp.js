@@ -55,6 +55,8 @@ function toolText(result) {
 
 export function parseMcpJson(result) {
   const text = toolText(result);
+  // Some servers (e.g. Airtable list_bases) return data only as structuredContent.
+  if (!text && result && result.structuredContent !== undefined) return result.structuredContent;
   try {
     return JSON.parse(text);
   } catch {
@@ -172,16 +174,19 @@ async function resolveTable() {
   if (!baseId) {
     throw new Error('AIRTABLE_BASE_ID is missing. Run: npm run airtable:setup');
   }
-  if (config.airtable.tableId) {
-    return { baseId, tableId: config.airtable.tableId, fieldIds: null };
-  }
+  // The MCP write tool wants field IDs (fld…), so always read the table schema.
   const schema = await listTables(baseId);
   const tables = extractTables(schema);
-  const wanted = config.airtable.tableName;
-  const table = tables.find((t) => t.id === wanted || t.name === wanted);
-  if (!table) {
-    const names = tables.map((t) => t.name || t.id).join(', ') || 'none';
-    throw new Error(`Table "${wanted}" was not found in the base (found: ${names}). Run: npm run airtable:setup`);
+  let table;
+  if (config.airtable.tableId) {
+    table = tables.find((t) => t.id === config.airtable.tableId) || { id: config.airtable.tableId };
+  } else {
+    const wanted = config.airtable.tableName;
+    table = tables.find((t) => t.id === wanted || t.name === wanted);
+    if (!table) {
+      const names = tables.map((t) => t.name || t.id).join(', ') || 'none';
+      throw new Error(`Table "${wanted}" was not found in the base (found: ${names}). Run: npm run airtable:setup`);
+    }
   }
   const fieldIds = Array.isArray(table.fields)
     ? new Map(table.fields.map((f) => [f.name, f.id]))
@@ -349,10 +354,45 @@ function heuristicArgs(tool, lead) {
   return args;
 }
 
+/** True when leads go through Zapier's generic execute_zapier_write_action tool. */
+export function isZapierActionMode() {
+  return Boolean(config.zapier.app && config.zapier.action);
+}
+
+function zapierTemplateArgs(lead) {
+  if (!config.zapier.argsTemplate) return null;
+  let template;
+  try {
+    template = JSON.parse(config.zapier.argsTemplate);
+  } catch (err) {
+    throw new Error(`ZAPIER_TOOL_ARGS is not valid JSON: ${err.message}`);
+  }
+  return fillTemplate(template, leadFields(lead));
+}
+
 export async function pushLeadToZapier(lead, tools = null) {
   if (!config.zapier.token) {
     throw new Error('Zapier MCP is not connected. Add ZAPIER_MCP_TOKEN to .env and restart.');
   }
+  const templateArgs = zapierTemplateArgs(lead);
+
+  if (isZapierActionMode()) {
+    if (!templateArgs) {
+      throw new Error('ZAPIER_TOOL_ARGS (JSON template) is required when ZAPIER_APP and ZAPIER_ACTION are set.');
+    }
+    const result = await callZapierTool('execute_zapier_write_action', {
+      selected_api: config.zapier.app,
+      action: config.zapier.action,
+      ...(config.zapier.toolName ? { tool_name: config.zapier.toolName } : {}),
+      params: templateArgs,
+    });
+    return {
+      tool: config.zapier.toolName || `${config.zapier.app}:${config.zapier.action}`,
+      args: templateArgs,
+      result: parseMcpJson(result),
+    };
+  }
+
   const available = tools || (await listZapierTools());
   let tool;
   if (config.zapier.toolName) {
@@ -369,18 +409,7 @@ export async function pushLeadToZapier(lead, tools = null) {
       `Set ZAPIER_TOOL_NAME in .env. Available Zapier tools: ${available.map((t) => t.name).join(', ') || 'none'}`,
     );
   }
-  let args;
-  if (config.zapier.argsTemplate) {
-    let template;
-    try {
-      template = JSON.parse(config.zapier.argsTemplate);
-    } catch (err) {
-      throw new Error(`ZAPIER_TOOL_ARGS is not valid JSON: ${err.message}`);
-    }
-    args = fillTemplate(template, leadFields(lead));
-  } else {
-    args = heuristicArgs(tool, lead);
-  }
+  const args = templateArgs || heuristicArgs(tool, lead);
   const result = await callZapierTool(tool.name, args);
   return { tool: tool.name, args, result: parseMcpJson(result) };
 }
@@ -400,14 +429,19 @@ export function integrationStatus() {
           ? 'Token saved. Run: npm run airtable:setup'
           : `Connected to base ${a.baseId}.`,
     },
-    zapier: {
-      configured: Boolean(z.token),
-      ready: Boolean(z.token && z.toolName),
-      detail: !z.token
-        ? 'Not connected. Add ZAPIER_MCP_TOKEN to .env.'
-        : !z.toolName
-          ? 'Token saved. Pick a tool (npm run mcp:check) and set ZAPIER_TOOL_NAME.'
-          : `Connected — tool: ${z.toolName}.`,
-    },
+    zapier: (() => {
+      const actionMode = Boolean(z.app && z.action);
+      let detail;
+      if (!z.token) detail = 'Not connected. Add ZAPIER_MCP_TOKEN to .env.';
+      else if (actionMode && !z.argsTemplate) detail = `Set ZAPIER_TOOL_ARGS (JSON template) in .env for ${z.app} → ${z.action}.`;
+      else if (actionMode) detail = `Connected — ${z.app} → ${z.action}.`;
+      else if (!z.toolName) detail = 'Token saved. Pick a tool (npm run mcp:check) and set ZAPIER_TOOL_NAME.';
+      else detail = `Connected — tool: ${z.toolName}.`;
+      return {
+        configured: Boolean(z.token),
+        ready: Boolean(z.token && (actionMode ? z.argsTemplate : z.toolName)),
+        detail,
+      };
+    })(),
   };
 }
