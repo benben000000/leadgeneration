@@ -75,8 +75,10 @@ A `data/scrape.lock` file prevents two runs at the same time (app and CLI).
 
 ## Daily schedule (end of the day, US time)
 
-- The web app (`npm start`) starts a scheduler. Every day at **`SCRAPE_AT` in `SCRAPE_TZ`** (default `23:15 America/New_York`) it runs the combined scrapers once, pushes new leads, and sends them to Airtable / Zapier. If the app starts after that time and today's (US date) run has not happened, it runs right away. The last scheduled date is saved in `data/meta.json` (`lastScheduledDate`) so it runs once per US day.
-- Account page shows the schedule and the next run time.
+- The web app (`npm start`) starts a scheduler. Every day at **`SCRAPE_AT` in `SCRAPE_TZ`** (default `23:15 America/New_York`) it runs the combined scrapers once, pushes new leads, and sends them to Airtable / Zapier.
+- **Catch-up:** if the computer was off at 11:15 PM US Eastern, the run for that US day is still owed. When the app or the daily task starts later (the same night after 23:15, or the next US day before 23:15), it runs right away instead of waiting for the next 11:15 PM. A catch-up run counts for the missed US date, so that evening's regular 23:15 run still happens. A fresh install also runs once right away.
+- The US date each run belongs to is saved in `data/meta.json` (`lastScheduledDate`), so it runs once per US day.
+- Account page shows the schedule, the next run time, or that a catch-up run starts now.
 - CLI / OS scheduler: `npm run daily -- --if-due` runs only when due (same rules, safe to call every hour). `scripts/daily_task.cmd` wraps it for Windows Task Scheduler; `npm run daily` (no flag) runs once now.
 - Turn it off with `SCHEDULE_ENABLED=0`.
 

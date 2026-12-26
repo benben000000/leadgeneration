@@ -638,7 +638,11 @@ export function accountPage({ user, leads, integrations, meta, schedule = null }
     : `<a class="btn primary" href="/pricing" data-link>Upgrade to Premium</a>`;
   const scheduleText = schedule?.enabled
     ? `Daily at ${esc(schedule.label)} ${esc(schedule.timeZone)}${
-        schedule.nextRunAt ? ` — next ${esc(fmtWhen(schedule.nextRunAt))}` : ''
+        schedule.pending
+          ? ` — ${schedule.pending.catchUp ? 'catch-up run' : 'daily run'} starting now`
+          : schedule.nextRunAt
+            ? ` — next ${esc(fmtWhen(schedule.nextRunAt))}`
+            : ''
       }`
     : 'Off';
 

@@ -44,7 +44,23 @@ export function getScrapeState() {
 function lockIsHeld() {
   try {
     const stat = fs.statSync(LOCK_FILE);
-    if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+    const stale = Date.now() - stat.mtimeMs > LOCK_STALE_MS;
+    let holder = null;
+    try {
+      holder = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+    } catch {
+      /* lock is being written; treat as held unless stale */
+    }
+    let dead = false;
+    if (holder && Number.isInteger(holder.pid) && holder.pid > 0) {
+      try {
+        process.kill(holder.pid, 0);
+      } catch (err) {
+        dead = err.code === 'ESRCH';
+      }
+    }
+    if (stale || dead) {
+      // Stale lock, or the process that held it is gone (app closed mid-run).
       fs.unlinkSync(LOCK_FILE);
       return false;
     }

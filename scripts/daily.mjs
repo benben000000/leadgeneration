@@ -36,10 +36,10 @@ if (ifDue) {
   }
   const run = triggerScheduledRun();
   if (!run) {
-    console.log(`[${stamp()}] due, but a scrape is already running. Skipped.`);
+    console.log(`[${stamp()}] ${due.reason} A scrape is already running. Skipped; will retry on the next tick.`);
     process.exit(0);
   }
-  console.log(`[${stamp()}] due — ${due.reason} Starting daily run.`);
+  console.log(`[${stamp()}] ${due.reason} Starting daily run.`);
   const state = await watch(run);
   console.log(`[${stamp()}] finished (${state.phase}): ${state.message}`);
   if (state.phase !== 'done') process.exitCode = 1;

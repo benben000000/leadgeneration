@@ -30,22 +30,44 @@ export function scheduleLabel(atMinutes = config.schedule.atMinutes) {
   return `${h12}:${minutes} ${suffix}`;
 }
 
-/** True when the daily end-of-day run is due and has not run for this US date yet. */
+/**
+ * The latest daily run slot that has already passed: today's date once the
+ * scheduled time (23:15 US Eastern) is reached, else yesterday's date (the
+ * slot that was missed if the computer was off). `date` is the US date the
+ * run belongs to; `catchUp` is true when that slot is in the past (yesterday).
+ */
+export function latestSlot(now = new Date()) {
+  const { timeZone, atMinutes } = config.schedule;
+  const { date, minutes } = zonedNow(now, timeZone);
+  if (minutes >= atMinutes) return { date, catchUp: false };
+  const [year, month, day] = date.split('-').map(Number);
+  const prev = new Date(Date.UTC(year, month - 1, day - 1));
+  const prevDate = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}-${String(prev.getUTCDate()).padStart(2, '0')}`;
+  return { date: prevDate, catchUp: true };
+}
+
+/**
+ * True when a daily run is due: the latest slot (today after 23:15 US Eastern,
+ * or the previous US day's 23:15 slot when the computer was off then) has not
+ * run yet. This makes the app and the daily task catch up right away on start.
+ */
 export function isDue(now = new Date()) {
   if (!config.schedule.enabled) return { due: false, reason: 'Schedule is off (SCHEDULE_ENABLED=0).' };
-  const { date, minutes } = zonedNow(now, config.schedule.timeZone);
+  const { timeZone } = config.schedule;
+  const slot = latestSlot(now);
   const meta = loadMeta();
-  if (meta.lastScheduledDate === date) {
-    return { due: false, reason: `Already ran for ${date} (${config.schedule.timeZone}).`, date };
+  if (meta.lastScheduledDate === slot.date) {
+    return { due: false, reason: `Already ran for ${slot.date} (${timeZone}).`, date: slot.date };
   }
-  if (minutes < config.schedule.atMinutes) {
+  if (slot.catchUp) {
     return {
-      due: false,
-      reason: `Before ${scheduleLabel()} ${config.schedule.timeZone}.`,
-      date,
+      due: true,
+      reason: `Catch-up: the ${slot.date} run (${scheduleLabel()} ${timeZone}) was missed.`,
+      date: slot.date,
+      catchUp: true,
     };
   }
-  return { due: true, reason: `Daily run for ${date}.`, date };
+  return { due: true, reason: `Daily run for ${slot.date}.`, date: slot.date, catchUp: false };
 }
 
 /** Next run time (UTC Date) after now, skipping a date that already ran. */
@@ -71,6 +93,7 @@ export function nextRunAt(now = new Date()) {
 
 export function schedulerInfo(now = new Date()) {
   const next = nextRunAt(now);
+  const due = isDue(now);
   return {
     enabled: config.schedule.enabled,
     at: config.schedule.at,
@@ -78,6 +101,7 @@ export function schedulerInfo(now = new Date()) {
     timeZone: config.schedule.timeZone,
     lastScheduledDate: loadMeta().lastScheduledDate || '',
     nextRunAt: next ? next.toISOString() : '',
+    pending: due.due ? { date: due.date, catchUp: !!due.catchUp, reason: due.reason } : null,
   };
 }
 
