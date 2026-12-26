@@ -2,14 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { INDUSTRIES, leadIndustry } from './industry.js';
+import { leadHasEmail, leadHasPhone } from './contact.js';
 import {
   categoryText,
   companyKey,
   companyLeads,
   emailKey,
   groupLeads,
-  leadEmails,
-  leadHasContact,
   leadCategories,
   leadPhones,
   leadSource,
@@ -188,12 +187,6 @@ export function contactSelect(selected = 'any') {
       ${opt('email', 'With email')}
       ${opt('phone', 'With phone')}
     </select>`;
-}
-
-function contactMatch(lead, contact) {
-  if (contact === 'email') return leadEmails(lead).length > 0;
-  if (contact === 'phone') return leadPhones(lead).length > 0;
-  return leadHasContact(lead);
 }
 
 export function viewSelect(selected = '') {
@@ -532,17 +525,18 @@ export function selectLeadRows({ leads, user = null, demo = false, query = {} })
   const premium = demo || user?.plan === 'premium';
   const limit = config.freeLeadLimit;
   const { q, cat, ind, view: mode } = query;
+  // Every saved lead has a contact. "email" and "phone" narrow the list further.
   const contact = query.contact || 'any';
+  const contactTest = contact === 'email' ? leadHasEmail : contact === 'phone' ? leadHasPhone : null;
   const term = q.toLowerCase();
   const unlocked = premium ? leads : leads.slice(0, limit);
   const view = groupView(unlocked);
   const firstSet = mode === 'company' ? view.firstCompany : mode === 'email' ? view.firstEmail : null;
-  const contactActive = contact === 'email' || contact === 'phone';
-  const filterActive = Boolean(term || cat || ind || mode || contactActive);
+  const filterActive = Boolean(term || cat || ind || mode || contactTest);
 
   const rows = [];
   unlocked.forEach((lead, index) => {
-    if (contactActive && !contactMatch(lead, contact)) return;
+    if (contactTest && !contactTest(lead)) return;
     if (term && !leadSearchText(lead).includes(term)) return;
     if (cat && !leadCategories(lead).includes(cat)) return;
     if (ind && leadIndustry(lead) !== ind) return;

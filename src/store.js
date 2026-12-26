@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { leadIndustry } from './industry.js';
-import { leadHasContact } from './leads.js';
+import { leadHasContact } from './contact.js';
 
 const dataDir = config.dataDir;
 const usersFile = path.join(dataDir, 'users.json');

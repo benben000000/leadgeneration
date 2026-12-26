@@ -1,6 +1,7 @@
 import { config } from './config.js';
 import { leadIndustry } from './industry.js';
 import { loadLeads } from './store.js';
+import { leadPhones } from './contact.js';
 
 export function allLeads() {
   return loadLeads();
@@ -28,23 +29,7 @@ export function categoryText(lead) {
   return leadCategories(lead).join(', ');
 }
 
-export function leadEmails(lead) {
-  const list = Array.isArray(lead.emails) && lead.emails.length ? lead.emails : [lead.email].filter(Boolean);
-  return [...new Set(list)];
-}
-
-export function leadPhones(lead) {
-  const list = Array.isArray(lead.phones) && lead.phones.length ? lead.phones : [lead.phone].filter(Boolean);
-  return [...new Set(list)];
-}
-
-/**
- * A lead is kept only when we can contact it: it needs an email or a phone.
- * Leads with no contact are not saved, listed, exported or synced.
- */
-export function leadHasContact(lead) {
-  return leadEmails(lead).length > 0 || leadPhones(lead).length > 0;
-}
+export { leadEmails, leadHasContact, leadPhones } from './contact.js';
 
 export function leadSource(lead) {
   if (lead?.source === 'FCC') return 'FCC';

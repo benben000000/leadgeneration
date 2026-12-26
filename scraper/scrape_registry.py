@@ -349,6 +349,11 @@ def clean_phone(value: str) -> str:
     return raw
 
 
+def has_contact(lead: dict) -> bool:
+    """Same rule as leadHasContact in src/contact.js: an email or a phone is needed."""
+    return bool(lead.get("email") or lead.get("phone"))
+
+
 def classify_industry(naics: str, text: str) -> str:
     """Industry from NAICS code, then name / license words (same order as leadIndustry)."""
     digits = re.sub(r"\D", "", str(naics or ""))
@@ -595,8 +600,7 @@ def main() -> int:
                     counts["noName"] += 1
                     per_source[source["id"]]["skipped"] += 1
                     continue
-                # A lead with no email and no phone cannot be contacted: do not save it.
-                if not lead["email"] and not lead["phone"]:
+                if not has_contact(lead):
                     counts["noContact"] += 1
                     per_source[source["id"]]["skipped"] += 1
                     continue
