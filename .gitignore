@@ -1,0 +1,17 @@
+# dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# secrets
+.env
+
+# runtime data (leads, users, scrape checkpoints)
+data/*.json
+data/*.tmp
+
+# tooling
+.freebuff/
+.DS_Store
+npm-debug.log*
