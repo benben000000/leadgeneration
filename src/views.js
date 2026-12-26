@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { categoryText, leadCategories, leadPhones, leadSource } from './leads.js';
+import { categoryText, companyKey, companyLeads, emailKey, groupLeads, leadCategories, leadPhones, leadSource } from './leads.js';
 
 // Cache-busting version for /assets (changes when app.js or app.css changes).
 const assetVersion = (() => {
@@ -86,6 +86,85 @@ function categorySelect(leads) {
 
 function telHref(phone) {
   return esc(String(phone || '').replace(/[^\d+]/g, ''));
+}
+
+/* --------------------------- company grouping --------------------------- */
+
+function firstSerialSet(leads, keyFn) {
+  const seen = new Set();
+  const first = new Set();
+  for (const lead of leads) {
+    const key = keyFn(lead);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    first.add(String(lead.serial));
+  }
+  return first;
+}
+
+/** Group info for a visible list of leads (company by owner name, and email). */
+export function groupView(leads) {
+  const companies = groupLeads(leads);
+  const emails = groupLeads(leads, emailKey, (lead) => String(lead.email || '').trim().toLowerCase());
+  return {
+    companyOf: (lead) => companies.get(String(lead.serial)) || null,
+    emailOf: (lead) => emails.get(String(lead.serial)) || null,
+    firstCompany: firstSerialSet(leads, companyKey),
+    firstEmail: firstSerialSet(leads, emailKey),
+    companyCount: new Set(leads.map(companyKey)).size,
+  };
+}
+
+export function groupBadges(lead, view) {
+  if (!view) return '';
+  const parts = [];
+  const company = view.companyOf(lead);
+  if (company && company.count > 1) {
+    const title = `Same company: ${company.count} filings match the owner name${company.label ? ` (${company.label})` : ''}`;
+    parts.push(`<span class="badge grp" title="${esc(title)}">Same company ×${company.count}</span>`);
+  }
+  const email = view.emailOf(lead);
+  if (email && email.count > 1) {
+    const title = `Same email: ${email.count} filings use this email address`;
+    parts.push(`<span class="badge grp email" title="${esc(title)}">Same email ×${email.count}</span>`);
+  }
+  return parts.join(' ');
+}
+
+export function viewSelect() {
+  return `<select id="lead-view" class="catfilter" aria-label="Group rows">
+      <option value="">All leads</option>
+      <option value="company">One row per company</option>
+      <option value="email">One row per email</option>
+    </select>`;
+}
+
+/** "Same company" card for a lead detail page. Uses only mark, serial and date of the other filings. */
+export function leadCompanyCard(lead, all = []) {
+  const others = companyLeads(all, lead);
+  if (!others.length) return '';
+  const shown = others.slice(0, 12);
+  const more = others.length - shown.length;
+  const rows = shown
+    .map(
+      (item) => `<tr>
+        <td><a class="rowlink" href="/leads/${esc(item.serial)}" data-link><strong>${esc(item.mark || 'Design-only mark')}</strong></a><span class="sub">${esc(leadIdLabel(item))}</span></td>
+        <td class="nowrap">${fmtDate(item.filingDate)}</td>
+        <td class="hide-sm">${esc(leadSource(item) === 'FCC' ? 'FCC ID' : 'USPTO')}</td>
+      </tr>`,
+    )
+    .join('');
+  return `<div class="card" style="margin-top:14px">
+  <h2>Same company: ${others.length + 1} filings</h2>
+  <p class="muted small">Matched by owner name, ignoring case, punctuation and endings like LLC, Inc or Ltd.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Other filing from this company</th><th>Filed</th><th class="hide-sm">Source</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+  ${more > 0 ? `<p class="muted small" style="margin-top:8px">…and ${more} more. Open <a href="/leads" data-link>Leads</a> and choose “One row per company” to see every company once.</p>` : ''}
+</div>`;
 }
 
 const AUTH_ERRORS = {
@@ -341,15 +420,15 @@ ${
   return layout({ title: 'Home', body, user, active: 'home', page: 'home' });
 }
 
-function leadRow(lead, index, user, demo) {
+function leadRow(lead, index, user, demo, view = null) {
   const unlocked = demo || user?.plan === 'premium' || index < config.freeLeadLimit;
   const isFcc = leadSource(lead) === 'FCC';
   const mark = lead.mark ? esc(lead.mark) : `<span class="muted">${isFcc ? 'FCC ID filing' : 'Design-only mark'}</span>`;
   const idLine = leadIdLabel(lead);
 
   if (!unlocked) {
-    // Locked rows never include the email, owner or real category in the HTML.
-    return `<tr data-lead-row data-categories="" data-search="">
+    // Locked rows never include the email, owner, real category or grouping in the HTML.
+    return `<tr data-lead-row data-categories="" data-search="" data-company-first="0" data-email-first="0">
       <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-paywall><strong>${mark}</strong></a><span class="sub">${esc(idLine)}</span></td>
       <td class="hide-sm blurred" aria-hidden="true">Applicant name</td>
       <td class="nowrap">${fmtDate(lead.filingDate)}</td>
@@ -375,9 +454,14 @@ function leadRow(lead, index, user, demo) {
     .map((v) => String(v || ''))
     .join(' ')
     .toLowerCase();
+  const serial = String(lead.serial);
+  const company = view?.companyOf(lead) || null;
+  const firstCompany = view && !view.firstCompany.has(serial) ? '0' : '1';
+  const firstEmail = view && !view.firstEmail.has(serial) ? '0' : '1';
+  const flags = groupBadges(lead, view);
 
-  return `<tr data-lead-row data-categories="${esc(categories.join('|'))}" data-search="${esc(fullSearch)}">
-    <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-link><strong>${mark}</strong></a><span class="sub">${esc(idLine)}</span></td>
+  return `<tr data-lead-row data-categories="${esc(categories.join('|'))}" data-search="${esc(fullSearch)}" data-company="${esc(company?.key || '')}" data-company-first="${firstCompany}" data-email-first="${firstEmail}">
+    <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-link><strong>${mark}</strong></a><span class="sub">${esc(idLine)}</span>${flags ? `<span class="sub flags">${flags}</span>` : ''}</td>
     <td class="hide-sm">${esc(lead.owner || '—')}${lead.phone ? `<span class="sub">${esc(lead.phone)}</span>` : ''}</td>
     <td class="nowrap">${fmtDate(lead.filingDate)}</td>
     <td><a href="mailto:${esc(lead.email)}">${esc(lead.email)}</a></td>
@@ -391,13 +475,19 @@ export function leadsPage({ user, leads, meta }) {
   const limit = config.freeLeadLimit;
   const lockedCount = premium ? 0 : Math.max(0, leads.length - limit);
   const filterLeads = premium ? leads : leads.slice(0, limit);
+  // Group only the rows this user can see, so locked leads stay hidden.
+  const view = groupView(filterLeads);
+  const leadWord = `${leads.length} lead${leads.length === 1 ? '' : 's'}`;
+  const companyWord = `${view.companyCount} compan${view.companyCount === 1 ? 'y' : 'ies'}`;
+  const totalText = premium ? `${leadWord} · ${companyWord}` : leadWord;
 
   const body = `<div class="pagehead">
   <div>
     <h1>Leads</h1>
-    <p class="muted"><span data-result-count data-total="${leads.length} lead${leads.length === 1 ? '' : 's'}">${leads.length} lead${leads.length === 1 ? '' : 's'}</span> · USPTO trademarks + FCC IDs · updated ${esc(fmtWhen(meta.lastScrapeAt))}</p>
+    <p class="muted"><span data-result-count data-total="${esc(totalText)}">${esc(totalText)}</span> · USPTO trademarks + FCC IDs · updated ${esc(fmtWhen(meta.lastScrapeAt))}</p>
   </div>
   <div class="row">
+    ${leads.length ? viewSelect() : ''}
     ${leads.length ? categorySelect(filterLeads) : ''}
     <input id="lead-search" class="search" type="search" placeholder="${premium ? 'Search leads…' : 'Search leads (Premium)'}" aria-label="Search leads"${premium ? '' : ' readonly data-premium-input'}>
     <a class="btn" href="/export.csv" data-action="export" data-premium>Export CSV</a>
@@ -413,7 +503,7 @@ ${
     ? `<div class="tablewrap">
   <table>
     <thead><tr><th>Lead</th><th class="hide-sm">Owner / Applicant</th><th>Filed</th><th>Email</th><th class="hide-sm">Category</th><th class="hide-sm">Status</th></tr></thead>
-    <tbody>${leads.map((lead, index) => leadRow(lead, index, user, false)).join('')}</tbody>
+    <tbody>${leads.map((lead, index) => leadRow(lead, index, user, false, view)).join('')}</tbody>
   </table>
 </div>
 <p class="muted small" data-search-empty hidden style="margin-top:10px">No leads match your filters.</p>`
@@ -530,7 +620,7 @@ ${goodsHtml}`;
   };
 }
 
-export function leadDetailPage({ user, lead, index }) {
+export function leadDetailPage({ user, lead, index, all = [] }) {
   if (user.plan !== 'premium' && index >= config.freeLeadLimit) {
     const body = `<p><a href="/leads" data-link class="back">← All leads</a></p>
 <div class="pagehead">
@@ -565,6 +655,7 @@ export function leadDetailPage({ user, lead, index }) {
 </div>
 
 ${detail.html}
+${leadCompanyCard(lead, all)}
 
 <div class="row" style="margin-top:16px">
   <button class="btn" type="button" data-action="sync-airtable" data-serial="${esc(lead.serial)}" data-premium>Send to Airtable</button>

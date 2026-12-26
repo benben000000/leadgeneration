@@ -44,9 +44,10 @@ app.get('/', (req, res) => {
 });
 
 app.get('/leads/:serial', (req, res, next) => {
-  const lead = demoLeads().find((item) => String(item.serial) === String(req.params.serial));
+  const all = demoLeads();
+  const lead = all.find((item) => String(item.serial) === String(req.params.serial));
   if (!lead) return next();
-  return res.send(views.demoDetail({ lead }));
+  return res.send(views.demoDetail({ lead, all }));
 });
 
 app.use((req, res) => {

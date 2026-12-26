@@ -96,6 +96,16 @@ Clean paths only, no `.html` files:
 
 Unknown paths return the 404 page. Internal links are fetched and slid in; a thin loading bar runs on top while a page loads.
 
+## Grouping companies and emails
+
+One owner often files many USPTO marks or FCC IDs at once. Leadscout flags and groups these leads so the list shows unique companies clearly:
+
+- **List flags:** a lead whose owner matches other leads gets a `Same company ×N` badge (owner name matched without case, punctuation or endings like LLC, Inc, Ltd, Co, GmbH). A lead whose email is on several filings gets a `Same email ×N` badge; shared agent emails show up here too.
+- **View select on `/leads` and the demo:** `All leads` (default), `One row per company` (only the newest filing of each company; the count then shows companies) and `One row per email`. It works together with the category filter and search.
+- **Lead page:** a `Same company: N filings` card lists the other filings of the same company with links.
+- **CSV:** a `Company Filings` column gives the number of leads of the same company.
+- Grouping uses only the rows a user can see: for Free accounts that is the unlocked leads, so locked rows show no flag.
+
 ## Accounts, sessions, paywall
 
 - Passwords are hashed with scrypt (`node:crypto`). Sessions live in server memory only; the cookie is a session cookie (`HttpOnly`, `SameSite=Lax`, no expiry).

@@ -356,8 +356,10 @@
   function applyFilters() {
     const search = $('#lead-search');
     const category = $('#lead-category');
+    const view = $('#lead-view');
     const term = String(search?.value || '').trim().toLowerCase();
     const cat = String(category?.value || '');
+    const mode = String(view?.value || '');
     const rows = $$('[data-lead-row]');
     let shown = 0;
     for (const row of rows) {
@@ -366,16 +368,19 @@
         .filter(Boolean);
       const hitTerm = !term || (row.dataset.search || '').includes(term);
       const hitCat = !cat || cats.includes(cat);
-      const hit = hitTerm && hitCat;
+      const hitView = !mode || row.dataset[`${mode}First`] === '1';
+      const hit = hitTerm && hitCat && hitView;
       row.hidden = !hit;
       if (hit) shown += 1;
     }
     const count = $('[data-result-count]');
     if (count) {
-      count.textContent =
-        term || cat
-          ? `${shown} matching lead${shown === 1 ? '' : 's'}`
-          : count.dataset.total || `${rows.length} leads`;
+      let label;
+      if (mode === 'company') label = `${shown} compan${shown === 1 ? 'y' : 'ies'}`;
+      else if (mode === 'email') label = `${shown} email${shown === 1 ? '' : 's'}`;
+      else if (term || cat) label = `${shown} matching lead${shown === 1 ? '' : 's'}`;
+      else label = count.dataset.total || `${rows.length} leads`;
+      count.textContent = label;
     }
     const empty = $('[data-search-empty]');
     if (empty) empty.hidden = shown !== 0 || rows.length === 0;
@@ -548,8 +553,7 @@
   });
 
   document.addEventListener('change', (e) => {
-    const select = e.target.closest('#lead-category');
-    if (!select) return;
+    if (!e.target.closest('#lead-category, #lead-view')) return;
     applyFilters();
   });
 

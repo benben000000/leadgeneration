@@ -5,10 +5,14 @@ import {
   esc,
   fmtDate,
   fmtWhen,
+  groupBadges,
+  groupView,
   layout,
+  leadCompanyCard,
   leadDetailContent,
   leadIdLabel,
   statusCell,
+  viewSelect,
 } from '../src/views.js';
 
 function demoNav() {
@@ -51,6 +55,8 @@ function categorySelect(leads) {
 function pageBody(leads, meta) {
   const withPhone = leads.filter((lead) => leadPhones(lead).length).length;
   const uspto = leads.filter((lead) => leadSource(lead) === 'USPTO').length;
+  const view = groupView(leads);
+  const totalText = `${leads.length} lead${leads.length === 1 ? '' : 's'} · ${view.companyCount} compan${view.companyCount === 1 ? 'y' : 'ies'}`;
   return `<div class="pagehead">
   <div>
     <h1>Lead results</h1>
@@ -59,13 +65,14 @@ function pageBody(leads, meta) {
 </div>
 <div class="stats">
   <div class="stat"><b>${leads.length}</b><span>Leads in demo (${uspto} USPTO · ${leads.length - uspto} FCC)</span></div>
-  <div class="stat"><b>${leads.filter((lead) => lead.email).length}</b><span>Leads with email</span></div>
+  <div class="stat"><b>${view.companyCount}</b><span>Unique companies</span></div>
   <div class="stat"><b>${withPhone}</b><span>Leads with phone</span></div>
   <div class="stat"><b class="stat-date">${esc(fmtWhen(meta.lastScrapeAt || leads[0]?.scrapedAt))}</b><span>Data updated</span></div>
 </div>
 <div class="pagehead">
-  <p class="muted" style="margin:0"><span data-result-count data-total="${leads.length} lead${leads.length === 1 ? '' : 's'}">${leads.length} lead${leads.length === 1 ? '' : 's'}</span> · every lead unlocked in this demo</p>
+  <p class="muted" style="margin:0"><span data-result-count data-total="${esc(totalText)}">${esc(totalText)}</span> · every lead unlocked in this demo</p>
   <div class="row">
+    ${leads.length ? viewSelect() : ''}
     ${leads.length ? categorySelect(leads) : ''}
     <input id="lead-search" class="search" type="search" placeholder="Search leads…" aria-label="Search leads">
     <button class="btn" type="button" data-action="demo-note">Send to Airtable</button>
@@ -77,7 +84,7 @@ ${
     ? `<div class="tablewrap">
   <table>
     <thead><tr><th>Lead</th><th class="hide-sm">Owner / Applicant</th><th>Filed</th><th>Email</th><th class="hide-sm">Category</th><th class="hide-sm">Status</th></tr></thead>
-    <tbody>${leads.map((lead) => demoRow(lead)).join('')}</tbody>
+    <tbody>${leads.map((lead) => demoRow(lead, view)).join('')}</tbody>
   </table>
 </div>
 <p class="muted small" data-search-empty hidden style="margin-top:10px">No leads match your filters.</p>`
@@ -85,7 +92,7 @@ ${
 }`;
 }
 
-function demoRow(lead) {
+function demoRow(lead, view) {
   const isFcc = leadSource(lead) === 'FCC';
   const mark = lead.mark ? esc(lead.mark) : `<span class="muted">${isFcc ? 'FCC ID filing' : 'Design-only mark'}</span>`;
   const search = [
@@ -103,8 +110,13 @@ function demoRow(lead) {
     .map((v) => String(v || ''))
     .join(' ')
     .toLowerCase();
-  return `<tr data-lead-row data-categories="${esc(leadCategories(lead).join('|'))}" data-search="${esc(search)}">
-    <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-link><strong>${mark}</strong></a><span class="sub">${esc(leadIdLabel(lead))}</span></td>
+  const serial = String(lead.serial);
+  const company = view.companyOf(lead);
+  const firstCompany = view.firstCompany.has(serial) ? '1' : '0';
+  const firstEmail = view.firstEmail.has(serial) ? '1' : '0';
+  const flags = groupBadges(lead, view);
+  return `<tr data-lead-row data-categories="${esc(leadCategories(lead).join('|'))}" data-search="${esc(search)}" data-company="${esc(company?.key || '')}" data-company-first="${firstCompany}" data-email-first="${firstEmail}">
+    <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-link><strong>${mark}</strong></a><span class="sub">${esc(leadIdLabel(lead))}</span>${flags ? `<span class="sub flags">${flags}</span>` : ''}</td>
     <td class="hide-sm">${esc(lead.owner || '—')}${lead.phone ? `<span class="sub">${esc(lead.phone)}</span>` : ''}</td>
     <td class="nowrap">${fmtDate(lead.filingDate)}</td>
     <td><a href="mailto:${esc(lead.email)}">${esc(lead.email)}</a></td>
@@ -118,7 +130,7 @@ export function demoHome({ leads, meta }) {
   return demoPage({ title: 'Lead results demo', body, page: 'demo' });
 }
 
-export function demoDetail({ lead }) {
+export function demoDetail({ lead, all = [] }) {
   const detail = leadDetailContent(lead);
   const body = `${demoBanner()}
 <p><a href="/" data-link class="back">← All results</a></p>
@@ -131,6 +143,7 @@ export function demoDetail({ lead }) {
 </div>
 
 ${detail.html}
+${leadCompanyCard(lead, all)}
 
 <div class="row" style="margin-top:16px">
   <button class="btn" type="button" data-action="demo-note">Send to Airtable</button>

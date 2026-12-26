@@ -222,6 +222,9 @@ tr[hidden] { display: none; }
 .badge.premium { background: var(--ink); color: #fff; border-color: var(--ink); }
 .badge.itu { border-color: #abefc6; background: #ecfdf3; color: var(--ok); }
 .badge.fcc { border-color: #b2ddff; background: #eff8ff; color: #175cd3; }
+.badge.grp { border-color: #e9d7fe; background: #f4f3ff; color: #5925dc; }
+.badge.grp.email { border-color: #fedf89; background: #fffaeb; color: #b54708; }
+.sub.flags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 
 /* ------------------------------- details ------------------------------ */
 

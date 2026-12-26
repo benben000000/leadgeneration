@@ -129,7 +129,7 @@ app.get('/leads/:serial', requireAuth, (req, res, next) => {
   const serial = String(req.params.serial);
   const index = leads.findIndex((lead) => String(lead.serial) === serial);
   if (index === -1) return next();
-  return res.send(views.leadDetailPage({ user: req.user, lead: leads[index], index }));
+  return res.send(views.leadDetailPage({ user: req.user, lead: leads[index], index, all: leads }));
 });
 
 app.get('/pricing', (req, res) => {
