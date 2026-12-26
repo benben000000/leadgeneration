@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { leadIndustry } from './industry.js';
 import { loadLeads } from './store.js';
 
 export function allLeads() {
@@ -38,7 +39,29 @@ export function leadPhones(lead) {
 }
 
 export function leadSource(lead) {
-  return lead?.source === 'FCC' ? 'FCC' : 'USPTO';
+  if (lead?.source === 'FCC') return 'FCC';
+  if (lead?.source === 'REGISTRY') return 'REGISTRY';
+  return 'USPTO';
+}
+
+/**
+ * Text that is safe to show or export: links and source names are removed so
+ * the public pages never name where a filing was found.
+ */
+export function publicText(value) {
+  return String(value ?? '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&[a-z]+;|&#\d+;/gi, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/www\.\S+/gi, ' ')
+    .replace(/\bfccid\.io\b/gi, ' ')
+    .replace(/\buspto\.gov\b/gi, ' ')
+    .replace(/\btsdr\b/gi, ' ')
+    .replace(/\bUSPTO\b/g, ' ')
+    .replace(/\bFCC\s+ID\b/gi, ' ')
+    .replace(/\bFCC\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const LEGAL_FORMS = /\b(llc|inc|incorp|incorporated|corp|corporation|co|company|ltd|limited|llp|lp|plc|gmbh|ag|srl|sl|sa|pvt|private|pte)\b/g;
@@ -110,27 +133,27 @@ function csvCell(value) {
 
 export function leadsToCsv(leads) {
   const companyGroups = groupLeads(leads);
+  const place = (l) => [l.address, l.location?.city, l.location?.state, l.location?.zip].filter(Boolean).join(', ');
   const columns = [
-    ['Source', (l) => leadSource(l)],
     ['Serial', (l) => l.serial],
-    ['Mark / Product', (l) => l.mark || ''],
+    ['Name / Mark', (l) => l.mark || ''],
     ['Owner', (l) => l.owner || ''],
     ['Company Filings', (l) => String(companyGroups.get(String(l.serial))?.count || 1)],
+    ['Industry', (l) => leadIndustry(l)],
+    ['Category', (l) => categoryText(l)],
     ['Email', (l) => l.email || ''],
     ['Phone', (l) => leadPhones(l).join(', ')],
     ['Website', (l) => l.website || ''],
+    ['Address', (l) => place(l)],
     ['Filing Date', (l) => l.filingDate || ''],
-    ['Filed ITU', (l) => (leadSource(l) === 'FCC' ? 'N/A' : l.itu ? 'YES' : 'NO')],
-    ['Basis', (l) => l.basis || ''],
+    ['Filed ITU', (l) => (leadSource(l) === 'USPTO' ? (l.itu ? 'YES' : 'NO') : 'N/A')],
+    ['Basis', (l) => publicText(l.basis || '')],
     ['Class', (l) => (l.classes || []).join(', ') || l.equipmentClass || ''],
-    ['Category', (l) => categoryText(l)],
-    ['Status', (l) => l.status || ''],
-    ['Goods & Services', (l) => l.goodsServices || ''],
-    ['Source Link', (l) => l.sourceUrl || l.tsdrUrl || ''],
+    ['Status', (l) => publicText(l.status || '')],
+    ['Details', (l) => publicText(l.goodsServices || '')],
   ];
   const lines = [columns.map(([name]) => csvCell(name)).join(',')];
   for (const lead of leads) {
-    if (!lead.email) continue;
     lines.push(columns.map(([, get]) => csvCell(get(lead))).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';

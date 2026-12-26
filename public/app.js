@@ -351,39 +351,67 @@
     }
   }
 
-  /* ------------------------------ search ----------------------------- */
+  /* --------------------------- leads list ----------------------------- */
 
-  function applyFilters() {
+  let rowsSeq = 0;
+  let rowsTimer = null;
+
+  function leadQueryParams() {
+    const params = new URLSearchParams();
     const search = $('#lead-search');
-    const category = $('#lead-category');
+    const cat = $('#lead-category');
+    const ind = $('#lead-industry');
     const view = $('#lead-view');
-    const term = String(search?.value || '').trim().toLowerCase();
-    const cat = String(category?.value || '');
-    const mode = String(view?.value || '');
-    const rows = $$('[data-lead-row]');
-    let shown = 0;
-    for (const row of rows) {
-      const cats = String(row.dataset.categories || '')
-        .split('|')
-        .filter(Boolean);
-      const hitTerm = !term || (row.dataset.search || '').includes(term);
-      const hitCat = !cat || cats.includes(cat);
-      const hitView = !mode || row.dataset[`${mode}First`] === '1';
-      const hit = hitTerm && hitCat && hitView;
-      row.hidden = !hit;
-      if (hit) shown += 1;
+    if (search?.value.trim()) params.set('q', search.value.trim());
+    if (cat?.value) params.set('cat', cat.value);
+    if (ind?.value) params.set('ind', ind.value);
+    if (view?.value) params.set('view', view.value);
+    return params;
+  }
+
+  // Ask the server for rows: the first batch after a filter change, or the next
+  // batch when the user presses "Load more".
+  async function loadLeadRows({ append = false } = {}) {
+    const wrap = $('[data-leads-list]');
+    if (!wrap) return;
+    const tbody = $('[data-leads-body]', wrap);
+    if (!tbody) return;
+    const nextOffset = wrap.dataset.nextOffset || '';
+    if (append && !nextOffset) return;
+    const params = leadQueryParams();
+    if (append) params.set('offset', nextOffset);
+    const seq = ++rowsSeq;
+    wrap.classList.add('loading');
+    try {
+      const res = await fetch(`${wrap.dataset.rowsUrl}?${params.toString()}`, {
+        headers: { 'X-Partial': '1', Accept: 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (seq !== rowsSeq) return;
+      if (append) tbody.insertAdjacentHTML('beforeend', data.html || '');
+      else tbody.innerHTML = data.html || '';
+      wrap.dataset.nextOffset = data.nextOffset == null ? '' : String(data.nextOffset || '');
+      const count = $('[data-result-count]');
+      if (count && data.countText) count.textContent = data.countText;
+      const more = $('[data-load-more]');
+      if (more) more.hidden = data.nextOffset == null;
+      const info = $('[data-load-info]');
+      if (info) info.textContent = data.total ? `Showing ${data.shown} of ${data.total}` : '';
+      const empty = $('[data-search-empty]');
+      if (empty) empty.hidden = (data.total || 0) !== 0;
+    } catch (err) {
+      console.error('[leads] rows request failed', err);
+    } finally {
+      if (seq === rowsSeq) wrap.classList.remove('loading');
     }
-    const count = $('[data-result-count]');
-    if (count) {
-      let label;
-      if (mode === 'company') label = `${shown} compan${shown === 1 ? 'y' : 'ies'}`;
-      else if (mode === 'email') label = `${shown} email${shown === 1 ? '' : 's'}`;
-      else if (term || cat) label = `${shown} matching lead${shown === 1 ? '' : 's'}`;
-      else label = count.dataset.total || `${rows.length} leads`;
-      count.textContent = label;
-    }
-    const empty = $('[data-search-empty]');
-    if (empty) empty.hidden = shown !== 0 || rows.length === 0;
+  }
+
+  function queueLeadRows() {
+    clearTimeout(rowsTimer);
+    rowsTimer = setTimeout(() => loadLeadRows({ append: false }), 180);
   }
 
   /* ------------------------------ events ----------------------------- */
@@ -402,6 +430,16 @@
     const copyBtn = e.target.closest('[data-action="copy"]');
     if (copyBtn) {
       copyText(copyBtn.dataset.copy || '');
+      return;
+    }
+
+    const loadMore = e.target.closest('[data-load-more]');
+    if (loadMore) {
+      loadMore.disabled = true;
+      loadLeadRows({ append: true }).finally(() => {
+        const btn = $('[data-load-more]');
+        if (btn) btn.disabled = false;
+      });
       return;
     }
 
@@ -549,12 +587,12 @@
     const input = e.target.closest('#lead-search');
     if (!input) return;
     if (!isDemo && body.dataset.plan === 'free') return;
-    applyFilters();
+    queueLeadRows();
   });
 
   document.addEventListener('change', (e) => {
-    if (!e.target.closest('#lead-category, #lead-view')) return;
-    applyFilters();
+    if (!e.target.closest('#lead-category, #lead-view, #lead-industry')) return;
+    loadLeadRows({ append: false });
   });
 
   document.addEventListener('keydown', (e) => {
@@ -577,7 +615,6 @@
       setTimeout(openPaywall, 120);
     }
     if (isDemo) return;
-    applyFilters();
     syncScrapeBox();
   }
 

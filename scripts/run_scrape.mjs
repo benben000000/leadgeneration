@@ -21,7 +21,7 @@ function flag(name, fallback = null) {
 }
 
 const only = String(flag('only', '') || '').toLowerCase();
-const sources = only === 'uspto' || only === 'fcc' ? [only] : ['uspto', 'fcc'];
+const sources = ['uspto', 'fcc', 'registry'].includes(only) ? [only] : ['registry', 'uspto', 'fcc'];
 const days = Number(flag('days', config.uspto.days));
 const limit = Number(flag('limit', 0));
 const delay = Number(flag('delay', config.uspto.delay));
@@ -29,13 +29,15 @@ const fccDelay = Number(flag('fcc-delay', config.fcc.delay));
 const push = !argv.includes('--no-push');
 
 console.log('Leadscout daily scrape');
-console.log(`  sources:  ${sources.map((s) => (s === 'uspto' ? 'USPTO trademarks' : 'FCC ID (fccid.io)')).join(' + ')}`);
+const NAMES = { uspto: 'trademarks', fcc: 'products', registry: 'registrations' };
+console.log(`  sources:  ${sources.map((s) => NAMES[s] || s).join(' + ')}`);
 console.log(
   `  USPTO:    last ${days} day(s), ${config.uspto.classes.length ? `classes ${config.uspto.classes.join(', ')}` : 'all classes'}, intent to use only, with email, delay ${delay}s`,
 );
 console.log(
   `  FCC:      ${config.fcc.days === 1 ? 'today' : `last ${config.fcc.days} days`} in ${config.fcc.timeZone} (latest day when empty), delay ${fccDelay}s`,
 );
+console.log(`  Registry: last ${config.registry.days} day(s), open-data portals, delay ${config.registry.delay}s`);
 console.log('');
 
 const run = runScrape({ days, limit, delay, fccDelay, push, sources });
@@ -64,6 +66,7 @@ console.log(
 );
 console.log(`  USPTO: ${JSON.stringify(finalState.sources.uspto)}`);
 console.log(`  FCC:   ${JSON.stringify(finalState.sources.fcc)}`);
+console.log(`  Reg:   ${JSON.stringify(finalState.sources.registry)}`);
 if (finalState.push) console.log(`  pushed:  ${JSON.stringify(finalState.push)}`);
 
 const status = integrationStatus();

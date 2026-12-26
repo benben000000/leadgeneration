@@ -1,9 +1,14 @@
-# Leadscout — daily USPTO + FCC ID lead generation
+# Leadscout — daily business lead generation
 
-Fresh B2B leads from public filings, combined in one list with a category filter:
+Fresh B2B leads from public filings, combined in one list with industry filters:
 
-- **USPTO trademarks** — intent-to-use (1(b)) applications filed in the last 7 days, **all classes** (all companies), with the contact email. Phone numbers are not published in TSDR, so USPTO leads have none.
-- **FCC ID applications** — recent applications from [fccid.io](https://fccid.io/), **today in US Eastern time** (or the latest day with data when today is empty), with the applicant's contact email, phone numbers, contacts, device details and website.
+- **Business registrations** — new state and city business registrations / licenses / permits from free open-data portals (Colorado, New York, Oregon, Connecticut, Pennsylvania, Texas, Chicago). No login and no API key.
+- **Trademarks** — intent-to-use (1(b)) trademark applications filed in the last 7 days, **all classes** (all companies), with the contact email. Phone numbers are not published in the public record, so these leads have none.
+- **Product filings** — recent product certification filings, **today in US Eastern time** (or the latest day with data when today is empty), with the applicant's contact email, phone numbers, contacts, device details and website.
+
+**Source names are secret.** The app, demo, CSV and MCP exports never name the data sources: pages show generic wording ("new filings"), reference numbers only (`Ref …`), and no source links. The source names live only in the scrapers and in `data/leads.json`.
+
+**One lead per email.** When two leads share an email address, only one is kept (the one with the most contact details, else the newest).
 
 Leads are stored once, shown together, and sent to **Airtable** and **Zapier** through their MCP servers. Everything is free: Node.js, Python, Scrapling, the Airtable MCP (free plan) and the Zapier MCP (free plan).
 
@@ -14,7 +19,9 @@ Leads are stored once, shown together, and sent to **Airtable** and **Zapier** t
 | Full app (login, paywall, pricing) | `src/app.js` | `http://127.0.0.1:3000` |
 | Demo copy (no login, results only) | `demo/server.js` | `http://127.0.0.1:3001` |
 | USPTO scraper (Scrapling) | `scraper/scrape_uspto.py` | CLI / API |
-| FCC ID scraper (fccid.io, Scrapling) | `scraper/scrape_fcc.py` | CLI / API |
+| Product filing scraper (Scrapling) | `scraper/scrape_fcc.py` | CLI / API |
+| Business registry scraper (open-data portals) | `scraper/scrape_registry.py` | CLI / API |
+| Email dedupe | `scripts/dedupe.mjs` | CLI |
 | Runner + daily scheduler | `src/scraper.js`, `src/scheduler.js` | CLI / in-app |
 | MCP clients (Airtable, Zapier) | `src/mcp.js` | - |
 
@@ -27,7 +34,7 @@ python -m venv .venv
 # .venv/bin/python -m pip install -r scraper/requirements.txt       # macOS / Linux
 
 cp .env.example .env
-npm run scrape          # one combined run: USPTO + FCC ID
+npm run scrape          # one combined run: registrations + trademarks + products
 npm start               # http://127.0.0.1:3000 (also starts the daily scheduler)
 npm run demo            # http://127.0.0.1:3001
 ```
@@ -60,16 +67,38 @@ Options: `--days 7`, `--start`, `--end`, `--class`, `--limit N` (0 = all), `--de
 
 Options: `--days 1`, `--start`, `--end`, `--tz America/New_York`, `--limit N` (0 = all), `--delay 2`, `--known`, `--out`.
 
+### Business registries (`scraper/scrape_registry.py`)
+
+Reads the free Socrata SODA APIs of public business registries. **No login and no API key are needed.** If a portal ever asks for a login (HTTP 401/403), that source is skipped with a message and the run continues.
+
+| Portal | What it gives | Contact |
+| --- | --- | --- |
+| Colorado business entities | name, entity type, address, status | — |
+| New York daily business filings (formations only) | name, entity type, filing type, address | — |
+| Oregon active businesses | name, entity type, address | — |
+| Connecticut business registry | name, entity type, address, status, **email** | email (all new records) |
+| Pennsylvania registered businesses (45-day window, the portal lags) | name, entity type, address | — |
+| Texas sales tax permits | name, address, NAICS | — |
+| Texas license applications | trade name, owner, address, **phone** | phone when given |
+| Chicago business licenses | DBA, legal name, address, license type | — |
+
+Each lead gets: `serial` (`REG-<ST>-<hash>`), name/owner, entity type, address, filing date, industry (from NAICS / license text / name keywords) and email or phone when the portal publishes one. Records are de-duplicated by serial and by email within the run and against `data/leads.json`.
+
+Options: `--days 7`, `--delay 0.2`, `--limit N` (0 = all), `--known`, `--out`, `--sources co,ct`. Turn it off with `REGISTRY_ENABLED=0`.
+
+Not included: OpenCorporates (needs a paid API key), Apify actors (need an Apify account/token), Google Maps scraping (needs a browser session/login) and crt.sh (no date filter, no contact data).
+
 ### Combined run
 
 ```bash
-npm run scrape                      # USPTO (last 7 days, all classes) + FCC ID (today US time), no limit, push to MCPs
-npm run scrape -- --only fcc        # FCC ID only
-npm run scrape -- --only uspto
+npm run scrape                      # registrations + trademarks + products, no limit, push to MCPs
+npm run scrape -- --only registry   # business registrations only
+npm run scrape -- --only fcc        # product filings only
+npm run scrape -- --only uspto      # trademarks only
 npm run scrape -- --limit 20 --no-push
 ```
 
-`src/scraper.js` runs USPTO first, then FCC ID. Leads are merged into `data/leads.json` **while the run is going** (each source writes `data/scrape-result-<source>.json`), so a long USPTO run keeps its leads even if it is stopped. At the end it writes `data/scrape-result.json`, updates `data/meta.json`, and pushes new leads to Airtable / Zapier.
+`src/scraper.js` runs the three sources in order. Leads are merged into `data/leads.json` **while the run is going** (each source writes `data/scrape-result-<source>.json`), so a long USPTO run keeps its leads even if it is stopped. At the end it writes `data/scrape-result.json`, updates `data/meta.json`, and pushes new leads to Airtable / Zapier.
 
 A `data/scrape.lock` file prevents two runs at the same time (app and CLI).
 
@@ -90,9 +119,9 @@ USPTO rate-limits heavy use. `SCRAPE_DELAY=2.5` is the safe default; the scraper
 
 Clean paths only, no `.html` files:
 
-`/` landing · `/login` · `/register` · `/home` · `/leads` · `/leads/:serial` (USPTO serial or FCC ID) · `/pricing` · `/account` · `/export.csv` (Premium) · `/logout` is a POST to `/logout`
+`/` landing · `/login` · `/register` · `/home` · `/leads` · `/leads/:serial` (any lead reference) · `/pricing` · `/account` · `/export.csv` (Premium) · `/logout` is a POST to `/logout`
 
-`/leads` shows the combined list with a **category filter** (`All categories`, Clothing, Electronics, …) and search (Premium). Free accounts unlock the newest `FREE_LEAD_LIMIT` (default 10) leads; locked leads never send the email, owner or real category in the HTML. Search is Premium-only; the category filter works on the unlocked leads for Free accounts.
+`/leads` shows the combined list in **batches of 10 rows**: `Load more` asks the server for the next 10, so the page stays fast even with tens of thousands of leads. Filters: **industry** (`All industries`, Technology & Software, Food & Beverage, …), **category** (trademark classes), **view** (all / one row per company / one row per email) and search (Premium). They work together; every change reloads the first batch from `GET /leads/rows` (the demo uses `GET /rows`). Free accounts unlock the newest `FREE_LEAD_LIMIT` (default 10) leads; locked leads never send the email, owner, industry or real category in the HTML, and filters for Free accounts only look at the unlocked leads. Search is Premium-only.
 
 Unknown paths return the 404 page. Internal links are fetched and slid in; a thin loading bar runs on top while a page loads.
 
@@ -105,6 +134,7 @@ One owner often files many USPTO marks or FCC IDs at once. Leadscout flags and g
 - **Lead page:** a `Same company: N filings` card lists the other filings of the same company with links.
 - **CSV:** a `Company Filings` column gives the number of leads of the same company.
 - Grouping uses only the rows a user can see: for Free accounts that is the unlocked leads, so locked rows show no flag.
+- **Email duplicates:** `mergeLeads` skips a lead whose email is already used by another lead, and `node scripts/dedupe.mjs` cleans the store once (keeps the lead with the most contact details, else the newest). `--dry` only reports. The email view and `Same email` badge stay in place for any older data.
 
 ## Accounts, sessions, paywall
 
@@ -159,7 +189,7 @@ Resume is by lead serial: a run that stopped mid-way never sends the same lead t
 
 `data/` is not committed: `users.json`, `leads.json`, `meta.json`, `scrape-result.json`, `scrape-result-uspto.json`, `scrape-result-fcc.json`, `scrape.lock`. `demo/seed-leads.json` is a snapshot the demo falls back to when `data/leads.json` is empty.
 
-Lead fields: `serial` (USPTO serial or FCC ID), `source` (`USPTO`/`FCC`), `mark`, `owner`, `email`, `emails`, `phone`, `phones`, `filingDate`, `category`, `categories`, `website`, `sourceUrl`; USPTO adds `classes`, `basis`, `itu`, `goodsServices`, `status`, `attorney`, `location`; FCC adds `model`, `equipmentClass`, `frequency`, `applicationPurpose`, `relatedDomains`, `contacts`.
+Lead fields: `serial`, `source` (`USPTO` / `FCC` / `REGISTRY`, internal only — never shown), `mark`, `owner`, `email`, `emails`, `phone`, `phones`, `filingDate`, `category`, `categories`, `industry`, `address`, `website`, `sourceUrl`; trademark leads add `classes`, `basis`, `itu`, `goodsServices`, `status`, `attorney`, `location`; product leads add `model`, `equipmentClass`, `frequency`, `applicationPurpose`, `relatedDomains`, `contacts`; registry leads add `ownerEntity`, `basis` (filing type), `naics`, `location`. Industry is also computed on load (`src/industry.js`) for leads saved before the field existed.
 
 ## Going to production
 

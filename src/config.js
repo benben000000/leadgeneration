@@ -92,6 +92,13 @@ export const config = {
     // Max new leads per refresh run (0 = all).
     limit: Number(env.SCRAPE_LIMIT || 0),
   },
+  registry: {
+    // Public business registries (state / city open-data portals).
+    enabled: env.REGISTRY_ENABLED !== '0',
+    days: Math.max(1, Number(env.REGISTRY_DAYS || 7)),
+    delay: Number(env.REGISTRY_DELAY || 0.2),
+    limit: Number(env.REGISTRY_LIMIT || 0),
+  },
   fcc: {
     enabled: env.FCC_ENABLED !== '0',
     // Days back from today in US Eastern time (1 = today only, latest day if empty).

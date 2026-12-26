@@ -2,8 +2,12 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { publicText } from './leads.js';
 import { loadLeads, mergeLeads, updateMeta } from './store.js';
 import { autoSync } from './sync.js';
+
+// Progress and error texts are shown in the app, so they must not name sources.
+const cleanText = (value) => publicText(value);
 
 const LOCK_FILE = path.join(config.dataDir, 'scrape.lock');
 const LOCK_STALE_MS = 6 * 60 * 60 * 1000; // a crashed run must not block forever
@@ -29,14 +33,21 @@ function emptyState() {
     startedAt: null,
     finishedAt: null,
     push: null,
-    sources: { uspto: emptySourceState(), fcc: emptySourceState() },
+    sources: { uspto: emptySourceState(), fcc: emptySourceState(), registry: emptySourceState() },
   };
 }
 
 let state = emptyState();
 
 export function getScrapeState() {
-  return { ...state, sources: { uspto: { ...state.sources.uspto }, fcc: { ...state.sources.fcc } } };
+  return {
+    ...state,
+    sources: {
+      uspto: { ...state.sources.uspto },
+      fcc: { ...state.sources.fcc },
+      registry: { ...state.sources.registry },
+    },
+  };
 }
 
 /* ------------------------------ run lock ------------------------------- */
@@ -119,11 +130,30 @@ function sourceDef(key, options) {
     if (options.limit > 0) args.push('--limit', String(options.limit));
     return {
       key,
-      label: 'USPTO',
-      title: 'USPTO trademark filings',
+      label: 'Trademarks',
+      title: 'Trademark filings',
       script: config.scraper,
       args,
       outFile: path.join(config.dataDir, 'scrape-result-uspto.json'),
+    };
+  }
+  if (key === 'registry') {
+    const script = path.join(config.root, 'scraper', 'scrape_registry.py');
+    const args = [
+      script,
+      '--days', String(options.regDays),
+      '--delay', String(options.regDelay),
+      '--known', knownFile,
+      '--out', path.join(config.dataDir, 'scrape-result-registry.json'),
+    ];
+    if (options.regLimit > 0) args.push('--limit', String(options.regLimit));
+    return {
+      key,
+      label: 'Registrations',
+      title: 'Business registrations',
+      script,
+      args,
+      outFile: path.join(config.dataDir, 'scrape-result-registry.json'),
     };
   }
   const args = [
@@ -137,8 +167,8 @@ function sourceDef(key, options) {
   if (options.fccLimit > 0) args.push('--limit', String(options.fccLimit));
   return {
     key,
-    label: 'FCC ID',
-    title: 'FCC ID applications (fccid.io)',
+    label: 'Products',
+    title: 'Product filings',
     script: path.join(config.root, 'scraper', 'scrape_fcc.py'),
     args,
     outFile: path.join(config.dataDir, 'scrape-result-fcc.json'),
@@ -185,8 +215,12 @@ export function runScrape(options = {}) {
   const limit = options.limit != null ? Math.max(0, Number(options.limit) || 0) : config.uspto.limit || 0;
   const fccDelay = options.fccDelay != null ? Number(options.fccDelay) : config.fcc.delay;
   const fccLimit = options.fccLimit != null ? Math.max(0, Number(options.fccLimit) || 0) : config.fcc.limit || 0;
+  const regDays = Math.min(Math.max(Number(options.regDays) || config.registry.days, 1), 60);
+  const regDelay = options.regDelay != null ? Number(options.regDelay) : config.registry.delay;
+  const regLimit = options.regLimit != null ? Math.max(0, Number(options.regLimit) || 0) : config.registry.limit || 0;
   const push = options.push !== false;
-  const requested = Array.isArray(options.sources) && options.sources.length ? options.sources : ['uspto', 'fcc'];
+  const requested =
+    Array.isArray(options.sources) && options.sources.length ? options.sources : ['registry', 'uspto', 'fcc'];
 
   state = {
     ...emptyState(),
@@ -202,6 +236,9 @@ export function runScrape(options = {}) {
     limit,
     fccDelay,
     fccLimit,
+    regDays,
+    regDelay,
+    regLimit,
     push,
   };
 
@@ -272,7 +309,7 @@ export function runScrape(options = {}) {
           state.source = def.label;
           if (Number.isFinite(data.scanned)) state.scanned = data.scanned;
           if (Number.isFinite(data.total)) state.total = data.total;
-          if (data.message) state.message = data.message;
+          if (data.message) state.message = cleanText(data.message);
           if (data.serial) state.lastSerial = data.serial;
           const src = state.sources[def.key] || emptySourceState();
           src.phase = data.phase || src.phase;
@@ -285,9 +322,9 @@ export function runScrape(options = {}) {
           if (Date.now() - lastSyncAt >= SYNC_EVERY_MS) syncCurrent();
         } else if (kind === 'LOG' && data?.message) {
           state.source = def.label;
-          state.message = data.message;
+          state.message = cleanText(data.message);
         } else if (kind === 'ERROR') {
-          childError = (data && (data.message || data.error)) || raw || 'Scraper error';
+          childError = cleanText((data && (data.message || data.error)) || raw || 'Scraper error');
           state.error = childError;
         } else if (kind === 'DONE' && data) {
           doneSummary = data;
@@ -318,7 +355,7 @@ export function runScrape(options = {}) {
         syncCurrent();
         let error = spawnError || childError || null;
         if (!error && code !== 0) {
-          error = cleanStderr(stderrTail) || `Scraper exited with code ${code}.`;
+          error = cleanText(cleanStderr(stderrTail)) || `Scraper exited with code ${code}.`;
         }
         const src = state.sources[def.key] || emptySourceState();
         src.phase = error ? 'error' : 'done';
@@ -355,7 +392,10 @@ export function runScrape(options = {}) {
       classes: config.uspto.classes,
       fccTargetDate: results.fcc?.targetDate || null,
       fccFallbackToLatest: Boolean(results.fcc?.fallbackToLatest),
-      totalMatches: (results.uspto?.totalMatches || 0) + (results.fcc?.totalMatches || 0),
+      totalMatches:
+        (results.uspto?.totalMatches || 0) +
+        (results.fcc?.totalMatches || 0) +
+        (results.registry?.totalMatches || 0),
       sources: results,
       error: errors.length ? errors.join(' | ') : null,
     };
@@ -395,7 +435,11 @@ export function runScrape(options = {}) {
     } else {
       state.phase = 'done';
       state.error = null;
-      const parts = [`USPTO ${state.sources.uspto.added || 0}`, `FCC ${state.sources.fcc.added || 0}`];
+      const parts = [
+        `trademarks ${state.sources.uspto.added || 0}`,
+        `products ${state.sources.fcc.added || 0}`,
+        `registrations ${state.sources.registry.added || 0}`,
+      ];
       state.message = `Done. ${totalAdded} new lead${totalAdded === 1 ? '' : 's'} (${parts.join(', ')})${
         state.skippedKnown ? ` · ${state.skippedKnown} already saved` : ''
       }.`;
@@ -423,7 +467,8 @@ export function runScrape(options = {}) {
     try {
       for (const key of requested) {
         if (key === 'fcc' && !config.fcc.enabled) continue;
-        if (key !== 'uspto' && key !== 'fcc') continue;
+        if (key === 'registry' && !config.registry.enabled) continue;
+        if (key !== 'uspto' && key !== 'fcc' && key !== 'registry') continue;
         const def = sourceDef(key, ctx);
         current = { ...def, merged: new Set(), added: 0 };
         state.source = def.label;
@@ -431,7 +476,12 @@ export function runScrape(options = {}) {
         state.scanned = 0;
         state.total = 0;
         state.error = null;
-        state.message = key === 'uspto' ? 'Starting the USPTO scraper…' : 'Starting the FCC ID scraper (fccid.io)…';
+        state.message =
+          key === 'uspto'
+            ? 'Starting the trademark filing scan…'
+            : key === 'fcc'
+              ? 'Starting the product filing scan…'
+              : 'Starting the business registration scan…';
         // Start fresh output files so a previous run cannot leak in.
         try {
           fs.unlinkSync(def.outFile);

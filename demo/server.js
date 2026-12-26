@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../src/config.js';
 import { loadLeads, sortLeads } from '../src/store.js';
+import { parseLeadQuery, renderLeadRows } from '../src/views.js';
 import * as views from './views.js';
 
 const app = express();
@@ -40,7 +41,18 @@ function demoMeta() {
 }
 
 app.get('/', (req, res) => {
-  res.send(views.demoHome({ leads: demoLeads(), meta: demoMeta() }));
+  res.send(views.demoHome({ leads: demoLeads(), meta: demoMeta(), query: req.query }));
+});
+
+// Next batch of rows for "Load more" and the filters (same JSON shape as the app).
+app.get('/rows', (req, res) => {
+  const result = renderLeadRows({
+    leads: demoLeads(),
+    demo: true,
+    query: parseLeadQuery(req.query),
+    offset: req.query.offset,
+  });
+  res.json({ ok: true, ...result });
 });
 
 app.get('/leads/:serial', (req, res, next) => {

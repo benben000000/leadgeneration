@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { leadIndustry } from './industry.js';
 
 const dataDir = config.dataDir;
 const usersFile = path.join(dataDir, 'users.json');
@@ -81,11 +82,17 @@ export function normalizeLead(lead) {
     source,
     categories,
     category: lead.category || categories.join(', '),
+    industry: lead.industry || '',
+    address: lead.address || '',
     emails,
     phones,
     phone: lead.phone || phones[0] || '',
     sourceUrl: lead.sourceUrl || lead.tsdrUrl || '',
   };
+}
+
+function emailOf(lead) {
+  return String(lead?.email || '').trim().toLowerCase();
 }
 
 export function sortLeads(leads) {
@@ -105,18 +112,36 @@ export function saveLeads(leads) {
   writeJson(leadsFile, { leads: sortLeads(leads) });
 }
 
-/** Merge scraped leads into the store by serial number. Keeps push flags. */
+/**
+ * Merge scraped leads into the store. Keeps push flags. A lead is skipped when
+ * its serial is already saved or when another lead (different serial) already
+ * uses the same email: one lead per email address.
+ */
 export function mergeLeads(incoming) {
-  const bySerial = new Map(loadLeads().map((lead) => [String(lead.serial), lead]));
+  const existingLeads = loadLeads();
+  const bySerial = new Map(existingLeads.map((lead) => [String(lead.serial), lead]));
+  const emailOwner = new Map();
+  for (const lead of existingLeads) {
+    const email = emailOf(lead);
+    if (email && !emailOwner.has(email)) emailOwner.set(email, String(lead.serial));
+  }
   let added = 0;
   let updated = 0;
+  let skippedEmail = 0;
   for (const raw of incoming) {
     if (!raw || !raw.serial) continue;
     const lead = normalizeLead(raw);
     const key = String(lead.serial);
     const existing = bySerial.get(key);
     if (!existing) {
+      const email = emailOf(lead);
+      const owner = email ? emailOwner.get(email) : null;
+      if (owner && owner !== key) {
+        skippedEmail += 1;
+        continue;
+      }
       bySerial.set(key, { ...lead, pushed: lead.pushed || { airtable: false, zapier: false } });
+      if (email) emailOwner.set(email, key);
       added += 1;
     } else {
       bySerial.set(key, {
@@ -129,7 +154,42 @@ export function mergeLeads(incoming) {
   }
   const leads = sortLeads([...bySerial.values()]);
   saveLeads(leads);
-  return { leads, added, updated };
+  return { leads, added, updated, skippedEmail };
+}
+
+function contactScore(lead) {
+  let score = 0;
+  if (lead.phone || (lead.phones || []).length) score += 2;
+  if (lead.website) score += 2;
+  if ((lead.contacts || []).length) score += 2;
+  if (lead.source !== 'REGISTRY') score += 1;
+  if (lead.industry) score += 1;
+  return score;
+}
+
+/** Keep one lead per email address: the one with the most contact details, else the newest. */
+export function dedupeLeadsByEmail() {
+  const leads = sortLeads(loadLeads());
+  const best = new Map();
+  const kept = [];
+  for (const lead of leads) {
+    const email = emailOf(lead);
+    if (!email) {
+      kept.push(lead);
+      continue;
+    }
+    const current = best.get(email);
+    if (!current) {
+      best.set(email, lead);
+    } else if (contactScore(lead) > contactScore(current)) {
+      best.set(email, lead);
+    }
+  }
+  const all = [...best.values(), ...kept];
+  const sorted = sortLeads(all);
+  const removed = leads.length - sorted.length;
+  if (removed > 0) saveLeads(sorted);
+  return { leads: sorted, removed };
 }
 
 export function markPushed(serials, target) {

@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { config } from './config.js';
+import { leadIndustry } from './industry.js';
 
 /* --------------------------- MCP client core --------------------------- */
 
@@ -202,9 +203,9 @@ export function extractTables(data) {
 /** Fields written to Airtable (keys match the table created by setup_airtable.mjs). */
 export function airtableFields(lead) {
   return {
-    Source: lead.source || 'USPTO',
+    Source: 'New filing',
     Serial: String(lead.serial || ''),
-    Mark: lead.mark || 'Design-only mark',
+    Mark: lead.mark || lead.owner || 'Untitled filing',
     Owner: lead.owner || '',
     Email: lead.email || '',
     Phone: lead.phone || (lead.phones || [])[0] || '',
@@ -216,7 +217,7 @@ export function airtableFields(lead) {
     Category: lead.category || '',
     Status: lead.status || '',
     'Goods & Services': (lead.goodsServices || '').slice(0, 9000),
-    'TSDR Link': lead.sourceUrl || lead.tsdrUrl || '',
+    'TSDR Link': '',
   };
 }
 
@@ -333,35 +334,29 @@ async function callZapierTool(name, args) {
 }
 
 export function leadSummary(lead) {
-  const source = lead.source === 'FCC' ? 'FCC' : 'USPTO';
   const lines = [
-    `Source: ${source}`,
-    `Mark: ${lead.mark || 'Design-only mark'}`,
-    `Serial: ${lead.serial}`,
+    `Name: ${lead.mark || lead.owner || 'Untitled filing'}`,
+    `Ref: ${lead.serial}`,
     `Owner: ${lead.owner || ''}`,
     `Email: ${lead.email || ''}`,
     `Phone: ${lead.phone || (lead.phones || []).join(', ') || ''}`,
     `Filing date: ${lead.filingDate || ''}`,
+    `Industry: ${leadIndustry(lead)}`,
   ];
-  if (source === 'FCC') {
-    if (lead.model) lines.push(`Model: ${lead.model}`);
-    if (lead.equipmentClass) lines.push(`Equipment class: ${lead.equipmentClass}`);
-    if (lead.website) lines.push(`Website: ${lead.website}`);
-  } else {
-    lines.push(`Filed ITU: ${lead.itu ? 'YES' : 'NO'} (${lead.basis || ''})`);
-  }
-  lines.push(`Category: ${lead.category || ''}`);
-  lines.push(`Class: ${(lead.classes || []).join(', ') || lead.equipmentClass || ''}`);
-  lines.push(`Status: ${lead.status || ''}`);
-  lines.push(`Link: ${lead.sourceUrl || lead.tsdrUrl || ''}`);
+  if (lead.model) lines.push(`Model: ${lead.model}`);
+  if (lead.equipmentClass) lines.push(`Equipment class: ${lead.equipmentClass}`);
+  if (lead.website) lines.push(`Website: ${lead.website}`);
+  if (lead.category) lines.push(`Category: ${lead.category}`);
+  if ((lead.classes || []).length) lines.push(`Class: ${lead.classes.join(', ')}`);
+  if (lead.status) lines.push(`Status: ${lead.status}`);
   return lines.join('\n');
 }
 
 export function leadFields(lead) {
   return {
-    source: lead.source === 'FCC' ? 'FCC' : 'USPTO',
+    source: 'New filing',
     serial: lead.serial || '',
-    mark: lead.mark || 'Design-only mark',
+    mark: lead.mark || lead.owner || 'Untitled filing',
     wordmark: lead.mark || '',
     owner: lead.owner || '',
     applicant: lead.owner || '',
@@ -375,7 +370,8 @@ export function leadFields(lead) {
     phones: (lead.phones || []).join(', '),
     website: lead.website || '',
     basis: lead.basis || '',
-    itu: lead.itu ? 'YES' : lead.source === 'FCC' ? 'N/A' : 'NO',
+    itu: lead.itu ? 'YES' : lead.source === 'USPTO' ? 'NO' : 'N/A',
+    industry: leadIndustry(lead),
     category: lead.category || '',
     classes: (lead.classes || []).join(', ') || lead.equipmentClass || '',
     equipmentClass: lead.equipmentClass || '',
@@ -383,9 +379,9 @@ export function leadFields(lead) {
     status: lead.status || '',
     statusDate: lead.statusDate || '',
     goodsServices: lead.goodsServices || '',
-    tsdrUrl: lead.sourceUrl || lead.tsdrUrl || '',
-    sourceUrl: lead.sourceUrl || lead.tsdrUrl || '',
-    url: lead.sourceUrl || lead.tsdrUrl || '',
+    tsdrUrl: '',
+    sourceUrl: '',
+    url: '',
     summary: leadSummary(lead),
     payload: lead,
   };
@@ -423,7 +419,7 @@ function heuristicArgs(tool, lead) {
     ) {
       value = prop.type === 'string' ? JSON.stringify(lead) : lead;
     } else if (k.includes('email')) {
-      value = k.includes('subject') ? `${lead.mark || 'Trademark'} application ${lead.serial} — intent to use` : fields.email;
+      value = k.includes('subject') ? `New filing ${lead.serial}` : fields.email;
     } else if (k.includes('firstname') || k === 'fname') {
       const parts = String(lead.owner || '').split(/\s+/);
       value = parts[0] || '';
@@ -433,7 +429,7 @@ function heuristicArgs(tool, lead) {
     } else if (k.includes('serial')) {
       value = lead.serial;
     } else if (k.includes('mark') || k.includes('trademark') || k.includes('wordmark')) {
-      value = lead.mark || 'Design-only mark';
+      value = lead.mark || lead.owner || 'Untitled filing';
     } else if (k.includes('owner') || k.includes('applicant') || k.includes('company') || k.includes('organization') || k.includes('account')) {
       value = lead.owner || '';
     } else if (k.includes('filing') || k.includes('filed') || k === 'date') {
@@ -449,9 +445,9 @@ function heuristicArgs(tool, lead) {
     } else if (k.includes('goods') || k.includes('description') || k.includes('notes') || k.includes('note') || k.includes('body') || k.includes('content') || k.includes('message') || k.includes('comment') || k.includes('summary')) {
       value = fields.summary;
     } else if (k.includes('tsdr') || k.includes('url') || k.includes('link') || k.includes('website')) {
-      value = lead.tsdrUrl || '';
+      value = '';
     } else if (k.includes('name') || k.includes('title') || k.includes('subject')) {
-      value = `${lead.mark || 'Trademark'} (SN ${lead.serial})`;
+      value = `${lead.mark || lead.owner || 'Untitled filing'} (Ref ${lead.serial})`;
     } else if (k.includes('phone')) {
       value = '';
     } else if (required.has(key)) {

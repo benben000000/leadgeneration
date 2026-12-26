@@ -121,7 +121,20 @@ app.get('/home', requireAuth, (req, res) => {
 });
 
 app.get('/leads', requireAuth, (req, res) => {
-  return res.send(views.leadsPage({ user: req.user, leads: allLeads(), meta: store.loadMeta() }));
+  return res.send(
+    views.leadsPage({ user: req.user, leads: allLeads(), meta: store.loadMeta(), query: req.query }),
+  );
+});
+
+// Next batch of rows for the leads list (filters + "Load more").
+app.get('/leads/rows', requireAuth, (req, res) => {
+  const result = views.renderLeadRows({
+    user: req.user,
+    leads: allLeads(),
+    query: views.parseLeadQuery(req.query),
+    offset: req.query.offset,
+  });
+  return res.json({ ok: true, ...result });
 });
 
 app.get('/leads/:serial', requireAuth, (req, res, next) => {

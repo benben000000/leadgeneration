@@ -1,7 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { categoryText, companyKey, companyLeads, emailKey, groupLeads, leadCategories, leadPhones, leadSource } from './leads.js';
+import { INDUSTRIES, leadIndustry } from './industry.js';
+import {
+  categoryText,
+  companyKey,
+  companyLeads,
+  emailKey,
+  groupLeads,
+  leadCategories,
+  leadPhones,
+  leadSource,
+  publicText,
+} from './leads.js';
 
 // Cache-busting version for /assets (changes when app.js or app.css changes).
 const assetVersion = (() => {
@@ -12,6 +23,9 @@ const assetVersion = (() => {
     return '1';
   }
 })();
+
+// Rows sent to the browser per batch; "Load more" asks the server for the next batch.
+export const BATCH_SIZE = 10;
 
 /* ------------------------------- helpers ------------------------------- */
 
@@ -45,26 +59,33 @@ function shortText(value, max = 48) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+function leadTitle(lead) {
+  return lead.mark || lead.owner || 'Untitled filing';
+}
+
 export function classBadge(lead) {
   const cats = leadCategories(lead);
-  if (!cats.length) return '<span class="badge">Other</span>';
+  if (!cats.length) return industryBadge(lead);
   const label = cats.length > 1 ? `${cats[0]} +${cats.length - 1}` : cats[0];
   return `<span class="badge" title="${esc(cats.join(', '))}">${esc(label)}</span>`;
 }
 
+export function industryBadge(lead) {
+  return `<span class="badge ind">${esc(leadIndustry(lead))}</span>`;
+}
+
 export function statusCell(lead) {
-  const full = lead.status || '—';
+  const full = publicText(lead.status || '') || '—';
   return `<span title="${esc(full)}">${esc(shortText(full))}</span>`;
 }
 
+/** Public reference of a lead. Never names where the record comes from. */
 export function leadIdLabel(lead) {
-  return leadSource(lead) === 'FCC' ? `FCC ID ${lead.serial}` : `SN ${lead.serial}`;
+  return `Ref ${lead.serial}`;
 }
 
 export function sourceBadge(lead) {
-  return leadSource(lead) === 'FCC'
-    ? '<span class="badge fcc">FCC ID</span>'
-    : '<span class="badge itu">Intent to use · 1(b)</span>';
+  return industryBadge(lead);
 }
 
 function categoryOptions(leads) {
@@ -75,12 +96,38 @@ function categoryOptions(leads) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-function categorySelect(leads) {
+export function categorySelect(leads, selected = '') {
   const options = categoryOptions(leads)
-    .map(([label, count]) => `<option value="${esc(label)}">${esc(label)} (${count})</option>`)
+    .map(
+      ([label, count]) =>
+        `<option value="${esc(label)}"${label === selected ? ' selected' : ''}>${esc(label)} (${count})</option>`,
+    )
     .join('');
   return `<select id="lead-category" class="catfilter" aria-label="Filter by category">
       <option value="">All categories</option>${options}
+    </select>`;
+}
+
+function industryOptions(leads) {
+  const counts = new Map();
+  for (const lead of leads) {
+    const label = leadIndustry(lead);
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return INDUSTRIES.filter((label) => counts.has(label))
+    .map((label) => [label, counts.get(label)])
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+export function industrySelect(leads, selected = '') {
+  const options = industryOptions(leads)
+    .map(
+      ([label, count]) =>
+        `<option value="${esc(label)}"${label === selected ? ' selected' : ''}>${esc(label)} (${count})</option>`,
+    )
+    .join('');
+  return `<select id="lead-industry" class="catfilter" aria-label="Filter by industry">
+      <option value="">All industries</option>${options}
     </select>`;
 }
 
@@ -131,11 +178,12 @@ export function groupBadges(lead, view) {
   return parts.join(' ');
 }
 
-export function viewSelect() {
+export function viewSelect(selected = '') {
+  const opt = (value, label) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
   return `<select id="lead-view" class="catfilter" aria-label="Group rows">
-      <option value="">All leads</option>
-      <option value="company">One row per company</option>
-      <option value="email">One row per email</option>
+      ${opt('', 'All leads')}
+      ${opt('company', 'One row per company')}
+      ${opt('email', 'One row per email')}
     </select>`;
 }
 
@@ -148,9 +196,9 @@ export function leadCompanyCard(lead, all = []) {
   const rows = shown
     .map(
       (item) => `<tr>
-        <td><a class="rowlink" href="/leads/${esc(item.serial)}" data-link><strong>${esc(item.mark || 'Design-only mark')}</strong></a><span class="sub">${esc(leadIdLabel(item))}</span></td>
+        <td><a class="rowlink" href="/leads/${esc(item.serial)}" data-link><strong>${esc(leadTitle(item))}</strong></a><span class="sub">${esc(leadIdLabel(item))}</span></td>
         <td class="nowrap">${fmtDate(item.filingDate)}</td>
-        <td class="hide-sm">${esc(leadSource(item) === 'FCC' ? 'FCC ID' : 'USPTO')}</td>
+        <td class="hide-sm">${esc(leadIndustry(item))}</td>
       </tr>`,
     )
     .join('');
@@ -159,7 +207,7 @@ export function leadCompanyCard(lead, all = []) {
   <p class="muted small">Matched by owner name, ignoring case, punctuation and endings like LLC, Inc or Ltd.</p>
   <div class="tablewrap">
     <table>
-      <thead><tr><th>Other filing from this company</th><th>Filed</th><th class="hide-sm">Source</th></tr></thead>
+      <thead><tr><th>Other filing from this company</th><th>Filed</th><th class="hide-sm">Industry</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>
@@ -217,7 +265,7 @@ function paywallModal() {
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="paywall-title">
       <span class="pill premium">Premium</span>
       <h2 id="paywall-title">You reached the Free limit</h2>
-      <p>Free accounts include ${config.freeLeadLimit} leads. Premium unlocks every lead, search, CSV export, on-demand refresh, and Airtable / Zapier sync.</p>
+      <p>Free accounts include ${config.freeLeadLimit} leads. Premium unlocks every lead, filters, CSV export, on-demand refresh, and Airtable / Zapier sync.</p>
       <div class="row">
         <a class="btn primary" href="/pricing" data-link>See Premium plans</a>
         <button class="btn" type="button" data-close-modal>Not now</button>
@@ -255,7 +303,7 @@ export function layout({
 ${body}
 </main>
 <footer class="foot">
-  <span>${config.appName} · USPTO trademark + FCC ID leads · updated daily</span>
+  <span>${config.appName} · new business leads · updated daily</span>
   <span><a href="/pricing" data-link>Pricing</a>${isApp ? ` · <a href="${esc(config.demoUrl)}/" data-external>Demo</a>` : ''}</span>
 </footer>
 ${isApp ? paywallModal() : ''}
@@ -268,23 +316,24 @@ ${isApp ? paywallModal() : ''}
 
 export function landingPage({ user = null }) {
   const body = `<section class="hero">
-  <p class="kicker">USPTO trademarks + FCC ID filings</p>
-  <h1>Fresh USPTO and FCC ID leads, every day.</h1>
-  <p class="lede">We read new USPTO trademark filings and new FCC ID applications every day. You get the company, contact email, phone numbers and device details — all in one list with a category filter.</p>
+  <p class="kicker">New business leads, every day</p>
+  <h1>Fresh business leads, every day.</h1>
+  <p class="lede">We collect new business filings from public registries, trademark filings and product filings every day. You get the company, contact email, phone numbers and industry — all in one list with industry filters.</p>
   <div class="row">
     <a class="btn primary" href="/register" data-link>Create free account</a>
     <a class="btn" href="/login" data-link>Log in</a>
     <a class="btn ghost" href="${esc(config.demoUrl)}/" data-external>View the demo →</a>
   </div>
   <ul class="points">
-    <li>USPTO intent-to-use trademark filings, all classes</li>
-    <li>FCC ID applications from fccid.io, with contact email and phone</li>
-    <li>One combined list with a category filter</li>
+    <li>New state and city business registrations, all industries</li>
+    <li>Trademark filings, all classes</li>
+    <li>Product filings with contact email and phone</li>
+    <li>One combined list with industry and category filters</li>
     <li>Runs every day at the end of the day, US time</li>
     <li>Free plan: ${config.freeLeadLimit} leads</li>
   </ul>
 </section>`;
-  return layout({ title: 'Fresh USPTO and FCC ID leads', body, user, active: '', page: 'landing' });
+  return layout({ title: 'Fresh business leads', body, user, active: '', page: 'landing' });
 }
 
 export function loginPage({ user = null, next = '', error = '', email = '' }) {
@@ -329,21 +378,25 @@ export function registerPage({ user = null, error = '', name = '', email = '' })
   return layout({ title: 'Create account', body, user, active: 'register', page: 'register' });
 }
 
+function emailCell(lead) {
+  if (lead.email) return `<a href="mailto:${esc(lead.email)}">${esc(lead.email)}</a>`;
+  return '<span class="muted">—</span>';
+}
+
 function recentLeadsTable(leads) {
   if (!leads.length) return '';
   return `<div class="tablewrap">
     <table>
       <thead><tr><th>Lead</th><th class="hide-sm">Owner</th><th>Filed</th><th>Email</th></tr></thead>
       <tbody>${leads
-        .map((lead) => {
-          const mark = esc(lead.mark || 'Design-only mark');
-          return `<tr>
-            <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-link><strong>${mark}</strong></a><span class="sub">${esc(leadIdLabel(lead))}</span></td>
+        .map(
+          (lead) => `<tr>
+            <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-link><strong>${esc(leadTitle(lead))}</strong></a><span class="sub">${esc(leadIdLabel(lead))}</span></td>
             <td class="hide-sm">${esc(lead.owner || '—')}</td>
             <td class="nowrap">${fmtDate(lead.filingDate)}</td>
-            <td><a href="mailto:${esc(lead.email)}">${esc(lead.email)}</a></td>
-          </tr>`;
-        })
+            <td>${emailCell(lead)}</td>
+          </tr>`,
+        )
         .join('')}</tbody>
     </table>
   </div>`;
@@ -355,8 +408,6 @@ export function homePage({ user, leads, meta, integrations, scrape }) {
   const unlocked = premium ? leads.length : Math.min(limit, leads.length);
   const withEmail = leads.filter((lead) => lead.email).length;
   const withPhone = leads.filter((lead) => leadPhones(lead).length).length;
-  const usptoCount = leads.filter((lead) => leadSource(lead) === 'USPTO').length;
-  const fccCount = leads.length - usptoCount;
   const firstName = String(user.name || '').trim().split(/\s+/)[0] || 'there';
   const showBox = premium && Boolean(scrape?.running || scrape?.message);
   const pct = scrape?.total ? Math.min(100, Math.round((scrape.scanned / scrape.total) * 100)) : scrape?.running ? 8 : 100;
@@ -369,7 +420,7 @@ export function homePage({ user, leads, meta, integrations, scrape }) {
   const body = `<div class="pagehead">
   <div>
     <h1>Welcome back, ${esc(firstName)}.</h1>
-    <p class="muted">USPTO trademark filings and FCC ID applications, with contact emails${withPhone ? ' and phone numbers' : ''}. ${usptoCount} USPTO · ${fccCount} FCC.</p>
+    <p class="muted">New business filings, trademark filings and product filings, with contact emails${withPhone ? ' and phone numbers' : ''}.</p>
   </div>
   <span class="badge ${premium ? 'premium' : ''}">${premium ? 'Premium plan' : 'Free plan'}</span>
 </div>
@@ -388,7 +439,7 @@ export function homePage({ user, leads, meta, integrations, scrape }) {
   </a>
   <button class="card action" type="button" data-action="refresh" data-premium>
     <strong>Refresh leads</strong>
-    <span>Pull new USPTO and FCC ID filings now.</span>
+    <span>Pull new filings now.</span>
   </button>
   <a class="card action" href="/export.csv" data-action="export" data-premium>
     <strong>Export CSV</strong>
@@ -413,83 +464,179 @@ export function homePage({ user, leads, meta, integrations, scrape }) {
 ${
   latest.length
     ? recentLeadsTable(latest)
-    : `<div class="card"><p><strong>No leads yet.</strong></p><p class="muted">Press <em>Refresh leads</em> on a Premium account, or run <code>npm run scrape</code> to pull USPTO trademarks and FCC ID filings.</p></div>`
+    : `<div class="card"><p><strong>No leads yet.</strong></p><p class="muted">Press <em>Refresh leads</em> on a Premium account, or run <code>npm run scrape</code> to pull new filings.</p></div>`
 }
 <p style="margin-top:14px"><a href="/leads" data-link>See all ${leads.length} lead${leads.length === 1 ? '' : 's'} →</a></p>`;
 
   return layout({ title: 'Home', body, user, active: 'home', page: 'home' });
 }
 
-function leadRow(lead, index, user, demo, view = null) {
-  const unlocked = demo || user?.plan === 'premium' || index < config.freeLeadLimit;
-  const isFcc = leadSource(lead) === 'FCC';
-  const mark = lead.mark ? esc(lead.mark) : `<span class="muted">${isFcc ? 'FCC ID filing' : 'Design-only mark'}</span>`;
-  const idLine = leadIdLabel(lead);
+/* -------------------------- list, filters, pages ------------------------ */
 
-  if (!unlocked) {
-    // Locked rows never include the email, owner, real category or grouping in the HTML.
-    return `<tr data-lead-row data-categories="" data-search="" data-company-first="0" data-email-first="0">
-      <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-paywall><strong>${mark}</strong></a><span class="sub">${esc(idLine)}</span></td>
-      <td class="hide-sm blurred" aria-hidden="true">Applicant name</td>
-      <td class="nowrap">${fmtDate(lead.filingDate)}</td>
-      <td class="blurred" aria-hidden="true">email@hidden</td>
-      <td class="hide-sm blurred" aria-hidden="true">Category</td>
-      <td class="hide-sm right"><a class="btn small" href="/leads/${esc(lead.serial)}" data-paywall>Unlock</a></td>
-    </tr>`;
-  }
+export function parseLeadQuery(query = {}) {
+  const one = (value) => (Array.isArray(value) ? value[0] : value);
+  return {
+    q: String(one(query.q) || '').trim(),
+    cat: String(one(query.cat) || ''),
+    ind: String(one(query.ind) || ''),
+    view: String(one(query.view) || ''),
+  };
+}
 
-  const categories = leadCategories(lead);
-  const fullSearch = [
+function leadSearchText(lead) {
+  return [
     lead.mark,
     lead.owner,
     lead.email,
     lead.serial,
     lead.filingDate,
     lead.category,
-    lead.status,
-    lead.source,
+    lead.industry,
+    publicText(lead.status || ''),
+    lead.address,
+    lead.location?.city,
+    lead.location?.state,
     lead.website,
     ...leadPhones(lead),
   ]
-    .map((v) => String(v || ''))
+    .map((value) => String(value || ''))
     .join(' ')
     .toLowerCase();
+}
+
+/**
+ * Choose the rows to show for the current filters, in list order.
+ * Free accounts filter only over their unlocked leads, so locked data never
+ * leaks through counts or options.
+ */
+export function selectLeadRows({ leads, user = null, demo = false, query = {} }) {
+  const premium = demo || user?.plan === 'premium';
+  const limit = config.freeLeadLimit;
+  const { q, cat, ind, view: mode } = query;
+  const term = q.toLowerCase();
+  const unlocked = premium ? leads : leads.slice(0, limit);
+  const view = groupView(unlocked);
+  const firstSet = mode === 'company' ? view.firstCompany : mode === 'email' ? view.firstEmail : null;
+  const filterActive = Boolean(term || cat || ind || mode);
+
+  const rows = [];
+  unlocked.forEach((lead, index) => {
+    if (term && !leadSearchText(lead).includes(term)) return;
+    if (cat && !leadCategories(lead).includes(cat)) return;
+    if (ind && leadIndustry(lead) !== ind) return;
+    if (firstSet && !firstSet.has(String(lead.serial))) return;
+    rows.push({ lead, index });
+  });
+  if (!premium && !filterActive) {
+    for (let index = limit; index < leads.length; index += 1) rows.push({ lead: leads[index], index });
+  }
+
+  const companyWord = `${view.companyCount} compan${view.companyCount === 1 ? 'y' : 'ies'}`;
+  const totalText = premium ? `${leads.length} lead${leads.length === 1 ? '' : 's'} · ${companyWord}` : `${leads.length} lead${leads.length === 1 ? '' : 's'}`;
+  let countText;
+  if (mode === 'company') countText = `${rows.length} compan${rows.length === 1 ? 'y' : 'ies'}`;
+  else if (mode === 'email') countText = `${rows.length} email${rows.length === 1 ? '' : 's'}`;
+  else if (filterActive) countText = `${rows.length} matching lead${rows.length === 1 ? '' : 's'}`;
+  else countText = totalText;
+
+  return { rows, view, countText, totalText, premium };
+}
+
+function leadRow(lead, index, user, demo, view = null) {
+  const unlocked = demo || user?.plan === 'premium' || index < config.freeLeadLimit;
+  const mark = lead.mark
+    ? esc(lead.mark)
+    : lead.owner
+      ? esc(lead.owner)
+      : '<span class="muted">Untitled filing</span>';
+  const idLine = leadIdLabel(lead);
+
+  if (!unlocked) {
+    // Locked rows never include the email, owner, industry, category or grouping in the HTML.
+    return `<tr data-lead-row data-categories="" data-industry="" data-search="" data-company-first="0" data-email-first="0">
+      <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-paywall><strong>${mark}</strong></a><span class="sub">${esc(idLine)}</span></td>
+      <td class="hide-sm blurred" aria-hidden="true">Applicant name</td>
+      <td class="nowrap">${fmtDate(lead.filingDate)}</td>
+      <td class="blurred" aria-hidden="true">email@hidden</td>
+      <td class="hide-sm blurred" aria-hidden="true">Industry</td>
+      <td class="hide-sm right"><a class="btn small" href="/leads/${esc(lead.serial)}" data-paywall>Unlock</a></td>
+    </tr>`;
+  }
+
+  const categories = leadCategories(lead);
   const serial = String(lead.serial);
   const company = view?.companyOf(lead) || null;
   const firstCompany = view && !view.firstCompany.has(serial) ? '0' : '1';
   const firstEmail = view && !view.firstEmail.has(serial) ? '0' : '1';
   const flags = groupBadges(lead, view);
 
-  return `<tr data-lead-row data-categories="${esc(categories.join('|'))}" data-search="${esc(fullSearch)}" data-company="${esc(company?.key || '')}" data-company-first="${firstCompany}" data-email-first="${firstEmail}">
+  return `<tr data-lead-row data-categories="${esc(categories.join('|'))}" data-industry="${esc(leadIndustry(lead))}" data-search="${esc(leadSearchText(lead))}" data-company="${esc(company?.key || '')}" data-company-first="${firstCompany}" data-email-first="${firstEmail}">
     <td><a class="rowlink" href="/leads/${esc(lead.serial)}" data-link><strong>${mark}</strong></a><span class="sub">${esc(idLine)}</span>${flags ? `<span class="sub flags">${flags}</span>` : ''}</td>
     <td class="hide-sm">${esc(lead.owner || '—')}${lead.phone ? `<span class="sub">${esc(lead.phone)}</span>` : ''}</td>
     <td class="nowrap">${fmtDate(lead.filingDate)}</td>
-    <td><a href="mailto:${esc(lead.email)}">${esc(lead.email)}</a></td>
-    <td class="hide-sm">${classBadge(lead)}</td>
+    <td>${emailCell(lead)}</td>
+    <td class="hide-sm">${industryBadge(lead)}${categories.length ? `<span class="sub">${esc(categoryText(lead))}</span>` : ''}</td>
     <td class="hide-sm">${statusCell(lead)}</td>
   </tr>`;
 }
 
-export function leadsPage({ user, leads, meta }) {
+/** HTML for one batch of rows (used by the page and by the "Load more" endpoint). */
+export function renderLeadRows({ user = null, leads, query = {}, offset = 0, demo = false }) {
+  const selected = selectLeadRows({ leads, user, demo, query });
+  const start = Math.max(0, Number(offset) || 0);
+  const batch = selected.rows.slice(start, start + BATCH_SIZE);
+  const html = batch.map(({ lead, index }) => leadRow(lead, index, user, demo, selected.view)).join('');
+  const next = start + batch.length;
+  return {
+    html,
+    shown: next,
+    total: selected.rows.length,
+    nextOffset: next < selected.rows.length ? next : null,
+    countText: selected.countText,
+    totalText: selected.totalText,
+  };
+}
+
+export function leadsList({ user = null, leads, query = {}, rowsUrl, demo = false }) {
+  const selectedOptions = demo || user?.plan === 'premium' ? leads : leads.slice(0, config.freeLeadLimit);
+  const filterActive = Boolean(query.q || query.cat || query.ind || query.view);
+  const first = renderLeadRows({ user, leads, query, offset: 0, demo });
+  const emptyShown = first.total === 0 && leads.length > 0 && (demo || Boolean(user?.plan === 'premium') || filterActive);
+  return `<div data-leads-list data-rows-url="${esc(rowsUrl)}" data-next-offset="${first.nextOffset == null ? '' : first.nextOffset}">
+<p class="muted small" data-search-empty${emptyShown ? '' : ' hidden'} style="margin-top:10px">No leads match your filters.</p>
+<div class="tablewrap">
+  <table>
+    <thead><tr><th>Lead</th><th class="hide-sm">Owner / Applicant</th><th>Filed</th><th>Email</th><th class="hide-sm">Industry</th><th class="hide-sm">Status</th></tr></thead>
+    <tbody data-leads-body>${first.html}</tbody>
+  </table>
+</div>
+<div class="loadmore">
+  <button class="btn" type="button" data-load-more${first.nextOffset == null ? ' hidden' : ''}>Load more</button>
+  <span class="muted small" data-load-info>${first.total ? `Showing ${first.shown} of ${first.total}` : ''}</span>
+</div>
+</div>`;
+  void selectedOptions;
+}
+
+export function leadsPage({ user, leads, meta, query = {} }) {
   const premium = user.plan === 'premium';
   const limit = config.freeLeadLimit;
   const lockedCount = premium ? 0 : Math.max(0, leads.length - limit);
-  const filterLeads = premium ? leads : leads.slice(0, limit);
-  // Group only the rows this user can see, so locked leads stay hidden.
-  const view = groupView(filterLeads);
-  const leadWord = `${leads.length} lead${leads.length === 1 ? '' : 's'}`;
-  const companyWord = `${view.companyCount} compan${view.companyCount === 1 ? 'y' : 'ies'}`;
-  const totalText = premium ? `${leadWord} · ${companyWord}` : leadWord;
+  const q = parseLeadQuery(query);
+  const optionLeads = premium ? leads : leads.slice(0, limit);
+  const first = renderLeadRows({ user, leads, query: q, offset: 0 });
+  const totalText = first.totalText;
 
   const body = `<div class="pagehead">
   <div>
     <h1>Leads</h1>
-    <p class="muted"><span data-result-count data-total="${esc(totalText)}">${esc(totalText)}</span> · USPTO trademarks + FCC IDs · updated ${esc(fmtWhen(meta.lastScrapeAt))}</p>
+    <p class="muted"><span data-result-count>${esc(first.countText)}</span> · new filings · updated ${esc(fmtWhen(meta.lastScrapeAt))}</p>
   </div>
   <div class="row">
-    ${leads.length ? viewSelect() : ''}
-    ${leads.length ? categorySelect(filterLeads) : ''}
-    <input id="lead-search" class="search" type="search" placeholder="${premium ? 'Search leads…' : 'Search leads (Premium)'}" aria-label="Search leads"${premium ? '' : ' readonly data-premium-input'}>
+    ${leads.length ? viewSelect(q.view) : ''}
+    ${leads.length ? industrySelect(optionLeads, q.ind) : ''}
+    ${leads.length ? categorySelect(optionLeads, q.cat) : ''}
+    <input id="lead-search" class="search" type="search" value="${esc(q.q)}" placeholder="${premium ? 'Search leads…' : 'Search leads (Premium)'}" aria-label="Search leads"${premium ? '' : ' readonly data-premium-input'}>
     <a class="btn" href="/export.csv" data-action="export" data-premium>Export CSV</a>
   </div>
 </div>
@@ -500,14 +647,8 @@ ${
 }
 ${
   leads.length
-    ? `<div class="tablewrap">
-  <table>
-    <thead><tr><th>Lead</th><th class="hide-sm">Owner / Applicant</th><th>Filed</th><th>Email</th><th class="hide-sm">Category</th><th class="hide-sm">Status</th></tr></thead>
-    <tbody>${leads.map((lead, index) => leadRow(lead, index, user, false, view)).join('')}</tbody>
-  </table>
-</div>
-<p class="muted small" data-search-empty hidden style="margin-top:10px">No leads match your filters.</p>`
-    : `<div class="card"><p><strong>No leads yet.</strong></p><p class="muted">Run <code>npm run scrape</code> or press <em>Refresh leads</em> on Home to pull USPTO trademarks and FCC ID filings.</p></div>`
+    ? leadsList({ user, leads, query: q, rowsUrl: '/leads/rows' })
+    : `<div class="card"><p><strong>No leads yet.</strong></p><p class="muted">Run <code>npm run scrape</code> or press <em>Refresh leads</em> on Home to pull new filings.</p></div>`
 }`;
 
   return layout({ title: 'Leads', body, user, active: 'leads', page: 'leads' });
@@ -515,20 +656,19 @@ ${
 
 /** Shared detail content for the app and the demo. */
 export function leadDetailContent(lead) {
-  const isFcc = leadSource(lead) === 'FCC';
+  const src = leadSource(lead);
+  const isFcc = src === 'FCC';
+  const isRegistry = src === 'REGISTRY';
   const emails = Array.isArray(lead.emails) && lead.emails.length ? lead.emails : [lead.email].filter(Boolean);
   const otherEmails = emails.filter((email) => email !== lead.email);
   const phones = leadPhones(lead);
   const loc = lead.location || {};
   const place = [loc.city, loc.state, loc.country].filter(Boolean).join(', ');
-  const mark = lead.mark ? esc(lead.mark) : isFcc ? 'FCC ID filing' : 'Design-only mark';
-  const sourceUrl = lead.sourceUrl || lead.tsdrUrl || '';
+  const mark = lead.mark ? esc(lead.mark) : lead.owner ? esc(lead.owner) : 'Untitled filing';
   const contacts = Array.isArray(lead.contacts) ? lead.contacts : [];
   const applicantContacts = contacts.filter((c) => c.role === 'Responsible Party' || c.role === 'Non-Technical Contact');
   const contactName = (applicantContacts.find((c) => c.name) || {}).name || '';
-  const subject = isFcc
-    ? `Your FCC ID application ${lead.serial}`
-    : `Your ${lead.mark || 'USPTO'} trademark application ${lead.serial}`;
+  const subject = `About filing ${lead.serial}`;
 
   const facts = [];
   const add = (label, value) => {
@@ -536,30 +676,40 @@ export function leadDetailContent(lead) {
   };
 
   add('Applicant / owner', esc(lead.owner || '—'));
-  if (isFcc) {
+  if (isRegistry) {
+    if (lead.ownerEntity) add('Entity type', esc(lead.ownerEntity));
+    add('Filing date', fmtDate(lead.filingDate));
+    if (lead.address) add('Address', esc(lead.address));
+    if (place) add('Location', esc(place));
+    add('Industry', esc(leadIndustry(lead)));
+    if (categoryText(lead)) add('Category', esc(categoryText(lead)));
+    if (lead.basis) add('Filing type', esc(publicText(lead.basis)));
+    add('Status', esc(publicText(lead.status || '') || '—'));
+    add('Collected', esc(fmtWhen(lead.scrapedAt)));
+  } else if (isFcc) {
     if (contactName) add('Contact person', esc(contactName));
     add('Filing date', fmtDate(lead.filingDate));
     if (lead.model) add('Model', esc(lead.model));
     if (lead.equipmentClass) add('Equipment class', esc(lead.equipmentClass));
     if (lead.frequency) add('Frequency range', esc(lead.frequency));
-    if (lead.applicationPurpose) add('Application purpose', esc(lead.applicationPurpose));
+    if (lead.applicationPurpose) add('Filing purpose', esc(lead.applicationPurpose));
     if (lead.relatedDomains && lead.relatedDomains.length) add('Related domains', esc(lead.relatedDomains.join(', ')));
     add('Category', esc(categoryText(lead) || '—'));
-    add('Status', esc(lead.status || '—'));
-    add('Source', `<a href="${esc(sourceUrl)}" target="_blank" rel="noopener" data-external>fccid.io record ↗</a>`);
-    add('Scraped', esc(fmtWhen(lead.scrapedAt)));
+    add('Industry', esc(leadIndustry(lead)));
+    add('Status', esc(publicText(lead.status || '') || '—'));
+    add('Collected', esc(fmtWhen(lead.scrapedAt)));
   } else {
     add('Entity', esc(lead.ownerEntity || '—'));
     add('Filing date', fmtDate(lead.filingDate));
-    add('Filed intent to use', `${lead.itu ? 'Yes' : 'No'}${lead.basis ? ` — ${esc(lead.basis)}` : ''}`);
+    add('Filed intent to use', `${lead.itu ? 'Yes' : 'No'}${lead.basis ? ` — ${esc(publicText(lead.basis))}` : ''}`);
     add('International class', `IC ${esc((lead.classes || []).join(', ') || '—')}`);
     add('Category', esc(categoryText(lead) || '—'));
-    add('Status', esc(lead.status || '—'));
+    add('Industry', esc(leadIndustry(lead)));
+    add('Status', esc(publicText(lead.status || '') || '—'));
     add('Status date', fmtDate(lead.statusDate));
     add('Attorney', esc(lead.attorney || '—'));
     add('Location', esc(place || '—'));
-    add('Source', `<a href="${esc(sourceUrl)}" target="_blank" rel="noopener" data-external>TSDR record ↗</a>`);
-    add('Scraped', esc(fmtWhen(lead.scrapedAt)));
+    add('Collected', esc(fmtWhen(lead.scrapedAt)));
   }
   if (phones.length) {
     add('Phone', phones.map((phone) => `<a href="tel:${telHref(phone)}">${esc(phone)}</a>`).join(' · '));
@@ -593,20 +743,25 @@ export function leadDetailContent(lead) {
 </div>`
     : '';
 
-  const goodsHtml = lead.goodsServices
+  const goodsText = publicText(lead.goodsServices || '');
+  const goodsHtml = goodsText
     ? `<div class="card" style="margin-top:14px">
-  <h2>${isFcc ? 'Device description' : 'Goods and services'}</h2>
-  <p style="margin:0">${esc(lead.goodsServices)}</p>
+  <h2>${isRegistry ? 'Filing details' : isFcc ? 'Device description' : 'Goods and services'}</h2>
+  <p style="margin:0">${esc(goodsText)}</p>
 </div>`
     : '';
 
-  const html = `<div class="card emailbox">
+  const emailHtml = lead.email
+    ? `<div class="card emailbox">
   <div>
     <div class="small muted">Contact email</div>
     <a class="email" href="mailto:${esc(lead.email)}?subject=${encodeURIComponent(subject)}">${esc(lead.email)}</a>
   </div>
   <button class="btn small" type="button" data-action="copy" data-copy="${esc(lead.email)}">Copy email</button>
-</div>
+</div>`
+    : `<div class="card"><div class="small muted">Contact email</div><p class="muted" style="margin:4px 0 0">No email in this record.</p></div>`;
+
+  const html = `${emailHtml}
 ${otherEmails.length ? `<p class="muted small" style="margin-top:8px">Other emails on file: ${otherEmails.map(esc).join(', ')}</p>` : ''}
 <dl class="facts">${facts.join('')}</dl>
 ${contactsHtml}
@@ -614,7 +769,7 @@ ${goodsHtml}`;
 
   return {
     mark,
-    idLine: `${isFcc ? 'FCC ID' : 'Serial'} ${esc(lead.serial)} · filed ${fmtDate(lead.filingDate)}`,
+    idLine: `${esc(leadIdLabel(lead))} · filed ${fmtDate(lead.filingDate)}`,
     badge: sourceBadge(lead),
     html,
   };
@@ -663,7 +818,7 @@ ${leadCompanyCard(lead, all)}
 </div>
 <p class="muted small" style="margin-top:8px">${esc(pushNote)}</p>`;
 
-  return layout({ title: lead.mark || `Lead ${lead.serial}`, body, user, active: 'leads', page: 'lead' });
+  return layout({ title: lead.mark || lead.owner || `Lead ${lead.serial}`, body, user, active: 'leads', page: 'lead' });
 }
 
 export function pricingPage({ user = null, paywall = false }) {
@@ -692,10 +847,10 @@ export function pricingPage({ user = null, paywall = false }) {
     <h2>Free</h2>
     <p class="price">$0<span>/month</span></p>
     <ul>
-      <li>${config.freeLeadLimit} leads with contact email</li>
+      <li>${config.freeLeadLimit} leads with contact details</li>
       <li>Free plan unlocks the newest ${config.freeLeadLimit} leads</li>
-      <li>USPTO trademark + FCC ID leads in one list</li>
-      <li>Category filter and lead details</li>
+      <li>Business registrations, trademark and product leads in one list</li>
+      <li>Industry and category filters, lead details</li>
       <li>Daily automatic refresh (end of day, US time)</li>
     </ul>
     ${freeAction}
@@ -710,7 +865,7 @@ export function pricingPage({ user = null, paywall = false }) {
       <li>Phone numbers and full contact lists</li>
       <li>CSV export</li>
       <li>Airtable and Zapier sync (MCP)</li>
-      <li>On-demand refresh (USPTO + FCC ID)</li>
+      <li>On-demand refresh (all sources)</li>
     </ul>
     ${premiumAction}
   </div>
