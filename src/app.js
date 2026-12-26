@@ -133,6 +133,7 @@ app.get('/leads/rows', requireAuth, (req, res) => {
     leads: allLeads(),
     query: views.parseLeadQuery(req.query),
     offset: req.query.offset,
+    after: req.query.after,
   });
   return res.json({ ok: true, ...result });
 });

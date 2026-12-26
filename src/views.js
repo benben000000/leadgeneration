@@ -580,18 +580,30 @@ function leadRow(lead, index, user, demo, view = null) {
   </tr>`;
 }
 
-/** HTML for one batch of rows (used by the page and by the "Load more" endpoint). */
-export function renderLeadRows({ user = null, leads, query = {}, offset = 0, demo = false }) {
+/**
+ * HTML for one batch of rows (used by the page and by the "Load more" endpoint).
+ * `after` is the serial of the last row already shown: new leads saved while
+ * the user reads do not shift the list, so the next batch never repeats a row.
+ * `offset` is only a fallback when that row is gone.
+ */
+export function renderLeadRows({ user = null, leads, query = {}, offset = 0, after = '', demo = false }) {
   const selected = selectLeadRows({ leads, user, demo, query });
-  const start = Math.max(0, Number(offset) || 0);
+  let start = Math.max(0, Number(offset) || 0);
+  const cursor = String(after || '');
+  if (cursor) {
+    const index = selected.rows.findIndex(({ lead }) => String(lead.serial) === cursor);
+    if (index !== -1) start = index + 1;
+  }
   const batch = selected.rows.slice(start, start + BATCH_SIZE);
   const html = batch.map(({ lead, index }) => leadRow(lead, index, user, demo, selected.view)).join('');
-  const next = start + batch.length;
+  const shown = start + batch.length;
+  const hasMore = shown < selected.rows.length;
   return {
     html,
-    shown: next,
+    shown,
     total: selected.rows.length,
-    nextOffset: next < selected.rows.length ? next : null,
+    nextOffset: hasMore ? shown : null,
+    nextCursor: hasMore && batch.length ? String(batch[batch.length - 1].lead.serial) : null,
     countText: selected.countText,
     totalText: selected.totalText,
   };
@@ -602,7 +614,7 @@ export function leadsList({ user = null, leads, query = {}, rowsUrl, demo = fals
   const filterActive = Boolean(query.q || query.cat || query.ind || query.view);
   const first = renderLeadRows({ user, leads, query, offset: 0, demo });
   const emptyShown = first.total === 0 && leads.length > 0 && (demo || Boolean(user?.plan === 'premium') || filterActive);
-  return `<div data-leads-list data-rows-url="${esc(rowsUrl)}" data-next-offset="${first.nextOffset == null ? '' : first.nextOffset}">
+  return `<div data-leads-list data-rows-url="${esc(rowsUrl)}" data-next-offset="${first.nextOffset == null ? '' : first.nextOffset}" data-next-cursor="${esc(first.nextCursor || '')}">
 <p class="muted small" data-search-empty${emptyShown ? '' : ' hidden'} style="margin-top:10px">No leads match your filters.</p>
 <div class="tablewrap">
   <table>

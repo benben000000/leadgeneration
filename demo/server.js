@@ -51,6 +51,7 @@ app.get('/rows', (req, res) => {
     demo: true,
     query: parseLeadQuery(req.query),
     offset: req.query.offset,
+    after: req.query.after,
   });
   res.json({ ok: true, ...result });
 });

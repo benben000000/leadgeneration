@@ -377,9 +377,14 @@
     const tbody = $('[data-leads-body]', wrap);
     if (!tbody) return;
     const nextOffset = wrap.dataset.nextOffset || '';
-    if (append && !nextOffset) return;
+    const nextCursor = wrap.dataset.nextCursor || '';
+    if (append && !nextCursor && !nextOffset) return;
     const params = leadQueryParams();
-    if (append) params.set('offset', nextOffset);
+    if (append) {
+      // The cursor keeps batches contiguous when new leads arrive mid-session.
+      if (nextCursor) params.set('after', nextCursor);
+      if (nextOffset) params.set('offset', nextOffset);
+    }
     const seq = ++rowsSeq;
     wrap.classList.add('loading');
     try {
@@ -394,6 +399,7 @@
       if (append) tbody.insertAdjacentHTML('beforeend', data.html || '');
       else tbody.innerHTML = data.html || '';
       wrap.dataset.nextOffset = data.nextOffset == null ? '' : String(data.nextOffset || '');
+      wrap.dataset.nextCursor = data.nextCursor == null ? '' : String(data.nextCursor || '');
       const count = $('[data-result-count]');
       if (count && data.countText) count.textContent = data.countText;
       const more = $('[data-load-more]');
