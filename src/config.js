@@ -132,7 +132,7 @@ export const config = {
       retries: Math.max(0, envNumber(env.SYNC_RETRIES, 3)),
     },
     zapier: {
-      limit: Math.max(0, envNumber(env.ZAPIER_SYNC_LIMIT, 300)),
+      limit: Math.max(0, envNumber(env.ZAPIER_SYNC_LIMIT, 250)),
       pauseMs: Math.max(0, envNumber(env.ZAPIER_SYNC_PAUSE_MS, 400)),
       retries: Math.max(0, envNumber(env.SYNC_RETRIES, 3)),
       maxConsecutiveFailures: 3,

@@ -117,7 +117,7 @@ Unknown paths return the 404 page. Internal links are fetched and slid in; a thi
 - The app calls `execute_zapier_write_action {selected_api, action, tool_name, params}` once per lead (`ZAPIER_APP=TableCLIAPI`, `ZAPIER_ACTION=create_record`, `ZAPIER_TOOL_NAME=zapier_tables_create_record`). `ZAPIER_TOOL_ARGS` is a JSON template with placeholders `{{source}}` `{{serial}}` `{{mark}}` `{{owner}}` `{{email}}` `{{phone}}` `{{phones}}` `{{website}}` `{{filingDate}}` `{{itu}}` `{{basis}}` `{{classes}}` `{{category}}` `{{status}}` `{{goodsServices}}` `{{tsdrUrl}}` `{{summary}}`.
 - Table columns: Serial, Mark, Owner, Email, Filing Date, Filed ITU, Basis, Class, Category, Status, Goods & Services, TSDR Link, Source, Phone, Website.
 - To use another Zapier app: enable its actions on the Zapier MCP server and set `ZAPIER_APP`/`ZAPIER_ACTION`/`ZAPIER_TOOL_NAME`/`ZAPIER_TOOL_ARGS`. Leave `ZAPIER_APP`/`ZAPIER_ACTION` empty to call one tool by `ZAPIER_TOOL_NAME` directly.
-- Free plan limits: tool calls to Zapier Tables use **0 tasks** (free By Zapier app; also 0 during Zapier's free period for MCP calls), no published limit on tool calls per session or per server. One call takes about 2 seconds (Zapier Tables MCP has no list input: one record per call), so 300 leads take about 12 minutes.
+- Plan limits: tool calls to Zapier Tables use **0 tasks** (free By Zapier app; also 0 during Zapier's free period for MCP calls). There is no published limit per session or per server, but the Zapier MCP server enforces **250 calls per day** on the free/trial plan (measured: "reached today's limit of 250 calls through Zapier MCP… calls reset at midnight UTC"). One call takes about 2–4 seconds (Zapier Tables MCP has no list input: one record per call). So `ZAPIER_SYNC_LIMIT=250` uses one day's calls; leads beyond that wait and are sent after the midnight UTC reset.
 
 ## Sync pacing, batching and caps
 
@@ -127,7 +127,7 @@ The Airtable and Zapier MCP servers work for large pushes, but they are slow per
 - push **Airtable in batches of 10 records** (its limit) with a short pause between calls (`AIRTABLE_SYNC_PAUSE_MS`, default 350 ms = under 5 requests/second);
 - push **Zapier one record per call** with a pause (`ZAPIER_SYNC_PAUSE_MS`, default 400 ms);
 - **retry** network errors, timeouts, HTTP 429 and 5xx with backoff (`SYNC_RETRIES`, default 3; a 429 waits 30 s as Airtable asks); errors such as an account or task limit stop the run at once;
-- **cap each run**: `AIRTABLE_SYNC_LIMIT` (default 1000 leads = 100 calls, about 2.5 min) and `ZAPIER_SYNC_LIMIT` (default 300 leads, about 12 min). Set 0 for no cap;
+- **cap each run**: `AIRTABLE_SYNC_LIMIT` (default 1000 leads = 100 calls, about 2.5 min) and `ZAPIER_SYNC_LIMIT` (default 250 leads = one day of Zapier MCP calls, about 10–15 min). Set 0 for no cap;
 - **mark each successful batch as pushed** in `data/leads.json` (`pushed.airtable`, `pushed.zapier`). A run that stops partway keeps what was sent, and the next run (press *Sync* on Home, the next daily run, or `POST /api/sync/airtable` / `/api/sync/zapier`) resumes with the leads that are still unpushed. The sync reply shows how many were sent, failed and are still waiting.
 
 Resume is by lead serial: a run that stopped mid-way never sends the same lead twice, and pushing the same lead manually again is still possible from the lead page.

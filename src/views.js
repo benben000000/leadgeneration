@@ -282,6 +282,10 @@ export function homePage({ user, leads, meta, integrations, scrape }) {
   const showBox = premium && Boolean(scrape?.running || scrape?.message);
   const pct = scrape?.total ? Math.min(100, Math.round((scrape.scanned / scrape.total) * 100)) : scrape?.running ? 8 : 100;
   const latest = leads.slice(0, 3);
+  const waitingAirtable = leads.filter((lead) => lead.email && !(lead.pushed && lead.pushed.airtable)).length;
+  const waitingZapier = leads.filter((lead) => lead.email && !(lead.pushed && lead.pushed.zapier)).length;
+  const capText = (value) => (value > 0 ? `sends up to ${value} per run` : 'no cap per run');
+  const syncNote = (waiting, cap) => (waiting ? ` — ${waiting} waiting, ${capText(cap)}.` : '');
 
   const body = `<div class="pagehead">
   <div>
@@ -313,11 +317,11 @@ export function homePage({ user, leads, meta, integrations, scrape }) {
   </a>
   <button class="card action" type="button" data-action="sync-airtable" data-premium>
     <strong>Send to Airtable</strong>
-    <span>${esc(integrations.airtable.detail)}</span>
+    <span>${esc(integrations.airtable.detail)}${syncNote(waitingAirtable, config.sync.airtable.limit)}</span>
   </button>
   <button class="card action" type="button" data-action="sync-zapier" data-premium>
     <strong>Send to Zapier</strong>
-    <span>${esc(integrations.zapier.detail)}</span>
+    <span>${esc(integrations.zapier.detail)}${syncNote(waitingZapier, config.sync.zapier.limit)}</span>
   </button>
 </div>
 

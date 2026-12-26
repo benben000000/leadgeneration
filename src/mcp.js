@@ -67,7 +67,14 @@ async function withMcp(service, fn) {
 }
 
 function mcpError(result, name) {
-  const text = toolText(result) || `${name} failed`;
+  let text = toolText(result) || `${name} failed`;
+  try {
+    // Some servers wrap the reason as JSON, e.g. {"isError":true,"error":"…"}.
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed.error === 'string' && parsed.error) text = parsed.error;
+  } catch {
+    /* plain text error */
+  }
   return new Error(text.length > 400 ? `${text.slice(0, 400)}…` : text);
 }
 
